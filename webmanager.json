@@ -88,6 +88,15 @@
       "name": "WEBMANAGER_STATUS_TOKEN",
       "description": "The WEBMANAGER_STATUS_TOKEN set on those WebManager servers. Only sent to them; never saved or shown.",
       "secret": true
+    },
+    {
+      "name": "AUTH_MODE",
+      "description": "access (default): sign-in is Cloudflare Access. password: the dashboard signs in with ADMIN_PASSWORD (for setups without Cloudflare Access).",
+      "default": "access",
+      "choices": [
+        "access",
+        "password"
+      ]
     }
   ]
 }

@@ -22,6 +22,7 @@ Set them in your shell, in Docker/Compose, in `/etc/uptime-monitor.env` (systemd
 | `CF_ACCESS_TEAM_DOMAIN` | | Your Cloudflare Zero Trust team domain, e.g. `yourteam.cloudflareaccess.com`. Sign-in is Cloudflare Access: see [CLOUDFLARE_ACCESS.md](CLOUDFLARE_ACCESS.md). |
 | `CF_ACCESS_AUD` | | The Access application's *Application Audience (AUD) Tag* (several, comma-separated). Without both variables nobody is signed in. |
 | `ADMIN_EMAILS` | | **Needed to control anything.** Comma-separated emails (`@example.com` = a whole domain). Only these Access users can send agents work, approve updates, run container and server actions, and change settings (see [Viewing and controlling](#viewing-and-controlling)). When set, it is also a second check on top of the Access policy: other emails are not signed in at all. Empty = whoever Access lets in can view, and nobody can control. |
+| `AUTH_MODE` | `access` | `access`: sign-in is Cloudflare Access (above). `password`: for setups without Cloudflare Access, the dashboard shows a sign-in form for `ADMIN_PASSWORD`; that session (an HttpOnly cookie, 30 days) can view and control. See [BRING_YOUR_OWN.md](BRING_YOUR_OWN.md#sign-in-without-cloudflare-access). |
 | `ADMIN_PASSWORD` | *(generated)* | API token for scripts (`Authorization: Bearer ...`). It can view and manage monitors, but is read-only for agents, servers and settings unless `CONTROL_API_TOKEN=1`. When unset, the one in `DATA_DIR/admin-password.txt` is used; that file is created with a random token on first start. |
 | `CONTROL_API_TOKEN` | `false` | `1` lets the `ADMIN_PASSWORD` token control too (agent work, approvals, container and server actions, settings), for scripts. The startup log warns while it is on. |
 | `PUBLIC_URL` | | Public base URL (e.g. `https://status.example.com`). Required for the [Claude connector](#claude-connector-mcp) (OAuth issuer, `/mcp` address). |
@@ -191,6 +192,7 @@ In **Settings** (admin only):
 - **Site title**
 - **Public dashboard** — when off, visitors must log in to see anything. `/api/health` always stays public.
 - **Show URLs / IP addresses to public visitors** — off by default, so a public status page doesn't reveal your internal IPs. Logged-in admins always see them.
+- **How to reach your agents** (`agentAccess`, empty by default) — a sentence added to every "Copy plan" hand-off for Claude Code, e.g. how to SSH to your agent containers. Empty = no such sentence.
 - **Alert on WebManager problems** (`webmanagerAlerts`, off by default; shown when the WebManager feed is set up) — also alerts once per change on the WebManager page's errors (failover, apps failing or restarting, sites down that no monitor checks). "Not answering" alerts are sent either way.
 - **Export / Import monitors** — JSON file with your monitor definitions (not history). Import adds to the existing list.
 
