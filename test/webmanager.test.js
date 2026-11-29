@@ -572,3 +572,126 @@ test('the server pauses the matching monitors and unpauses only the ones it paus
   assert.equal(m.aaaaaaaaaaa2.paused, false);
   assert.equal(m.aaaaaaaaaaa3.paused, true, 'paused by hand stays paused');
 });
+
+// ------------------------------------------------------------ deleted sites delete their monitors
+test('a site deleted in WebManager is reported after two missing answers, without hostnames another site serves', async () => {
+  const A = 'http://10.0.0.12:8000', B = 'http://10.0.0.13:8000';
+  const dir = fx.tmpDir('hs-wm-');
+  const deleted = [];
+  let served = null;
+  const mk = answers => {
+    const w = makeFeed({ urls: [A, B], dir, answers });
+    w.f.onSitesDeleted = (list, hosts) => { deleted.push(...list.map(d => `${d.site.id}:${d.site.name}:${d.site.hostnames.join('+')}`)); served = hosts; };
+    return w;
+  };
+  const blog = site(1, 'Blog', 'blog.example.com');
+  const shop = site(2, 'Shop', 'shop.example.com');
+  const old = site(3, 'Old', 'moved.example.com', { hostnames: ['moved.example.com', 'old-only.example.com'] });
+  const w = mk({ [A]: feed({ sites: [blog, shop, old] }), [B]: feed({ host: 'wm2', role: 'replica', sites: [] }) });
+  await w.pollAll();
+  assert.deepEqual(deleted, [], 'first look only learns the sites');
+  assert.deepEqual([...served].sort(), ['blog.example.com', 'moved.example.com', 'old-only.example.com', 'shop.example.com']);
+  // Blog and Old deleted; moved.example.com now belongs to a new site. The replica's empty copy is ignored.
+  w.answers[A] = feed({ sites: [shop, site(4, 'New', 'moved.example.com')] });
+  await w.pollAll();
+  assert.deepEqual(deleted, [], 'one missing answer is not enough');
+  // Restart in between: what was seen is kept in webmanager.json.
+  const again = mk({ [A]: feed({ sites: [shop, site(4, 'New', 'moved.example.com')] }), [B]: 'down' });
+  await again.pollAll();
+  await again.pollAll();
+  assert.deepEqual(deleted.sort(), ['1:Blog:blog.example.com', '3:Old:old-only.example.com']);
+  await again.pollAll();
+  assert.equal(deleted.length, 2, 'reported once');
+  // A site missing from one answer and back in the next is not deleted.
+  again.answers[A] = feed({ sites: [site(4, 'New', 'moved.example.com')] });
+  await again.pollAll();
+  again.answers[A] = feed({ sites: [shop, site(4, 'New', 'moved.example.com')] });
+  await again.pollAll();
+  await again.pollAll();
+  assert.equal(deleted.length, 2);
+});
+
+test('an empty or mostly empty site list from WebManager deletes nothing', async () => {
+  const A = 'http://10.0.0.12:8000';
+  const deleted = [];
+  const w = makeFeed({ urls: [A], answers: { [A]: feed({ sites: [1, 2, 3, 4, 5].map(i => site(i, `S${i}`, `s${i}.example.com`)) }) } });
+  w.f.onSitesDeleted = list => deleted.push(...list);
+  await w.pollAll();
+  w.answers[A] = feed({ sites: [] });
+  for (let i = 0; i < 3; i++) await w.pollAll();
+  assert.deepEqual(deleted, [], 'empty list');
+  const warn = console.warn;
+  const warned = [];
+  console.warn = (...a) => warned.push(a.join(' '));
+  try {
+    w.answers[A] = feed({ sites: [site(5, 'S5', 's5.example.com')] });
+    for (let i = 0; i < 3; i++) await w.pollAll();
+  } finally { console.warn = warn; }
+  assert.deepEqual(deleted, [], '4 of 5 gone at once');
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /4 of 5 sites are missing/);
+  // From the new list on, single deletions work again.
+  w.answers[A] = feed({ sites: [site(5, 'S5', 's5.example.com'), site(6, 'S6', 's6.example.com')] });
+  await w.pollAll();
+  w.answers[A] = feed({ sites: [site(6, 'S6', 's6.example.com')] });
+  await w.pollAll();
+  await w.pollAll();
+  assert.deepEqual(deleted.map(d => d.site.id), [5]);
+});
+
+test('the server deletes the monitors of a deleted site, keeps moved hostnames, and un-dismisses a hostname served again', async t => {
+  let sites = [site(1, 'Blog', 'blog.example.com'), site(2, 'Shop', 'shop.example.com'), site(3, 'Old', 'moved.example.com')];
+  const wm = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(feed({ sites })));
+  });
+  await new Promise(r => wm.listen(0, '127.0.0.1', r));
+  t.after(() => wm.close());
+  const dataDir = fx.tmpDir('hs-wm-delete-');
+  const mon = (id, name, target, extra = {}) => ({ id, name, type: 'http', target, port: null, interval: 20, timeout: 10, retries: 1, method: 'GET', acceptedStatus: '200-499', keyword: '', paused: false, createdAt: 1, updatedAt: 1, ...extra });
+  fs.writeFileSync(path.join(dataDir, 'monitors.json'), JSON.stringify([
+    mon('bbbbbbbbbbb1', 'Blog (blog.example.com)', 'https://blog.example.com/', { autoHost: 'blog.example.com' }),
+    mon('bbbbbbbbbbb2', 'Blog health', 'https://blog.example.com/health'),
+    mon('bbbbbbbbbbb3', 'Shop', 'https://shop.example.com/'),
+    mon('bbbbbbbbbbb4', 'Moved (moved.example.com)', 'https://moved.example.com/', { autoHost: 'moved.example.com' }),
+  ]));
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dataDir, ADMIN_PASSWORD: 'api-token-wm-tests',
+      WEBMANAGER_STATUS_URLS: `http://127.0.0.1:${wm.address().port}`, WEBMANAGER_STATUS_TOKEN: TOKEN, WEBMANAGER_POLL_MS: '10000' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let log = '';
+  child.stdout.on('data', d => { log += d; });
+  child.stderr.on('data', d => { log += d; });
+  t.after(() => new Promise(r => { child.on('exit', r); child.kill('SIGTERM'); }));
+  const ids = () => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: '/api/monitors', headers: { authorization: 'Bearer api-token-wm-tests' } }, res => {
+      let b = '';
+      res.on('data', c => { b += c; });
+      res.on('end', () => { try { resolve(JSON.parse(b).map(m => m.id).sort()); } catch (e) { reject(e); } });
+    }).on('error', reject);
+  });
+  const settings = () => { try { return JSON.parse(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8')); } catch { return {}; } };
+  const waitFor = async (ok, ms) => {
+    for (let i = 0; i < ms / 100; i++) { try { if (await ok()) return; } catch { /* starting */ } await new Promise(r => setTimeout(r, 100)); }
+    throw new Error(`timed out\n${log}`);
+  };
+  await waitFor(() => /Status feed: polling/.test(log) && fs.existsSync(path.join(dataDir, 'webmanager.json'))
+    && JSON.parse(fs.readFileSync(path.join(dataDir, 'webmanager.json'), 'utf8')).siteHosts?.['1'], 8000);
+  // Blog and Old deleted; moved.example.com now served by a new site.
+  sites = [site(2, 'Shop', 'shop.example.com'), site(4, 'New', 'moved.example.com')];
+  await waitFor(async () => (await ids()).length === 2, 30000);
+  assert.deepEqual(await ids(), ['bbbbbbbbbbb3', 'bbbbbbbbbbb4']);
+  assert.match(log, /Deleted monitor "Blog \(blog\.example\.com\)": site "Blog" was deleted in WebManager/);
+  let s = settings();
+  assert.deepEqual(s.autoDismissed, ['blog.example.com'], 'the tunnel discovery won\'t add it back');
+  assert.deepEqual(s.webmanagerDismissed, ['blog.example.com']);
+  const tombstones = JSON.parse(fs.readFileSync(path.join(dataDir, 'tombstones.json'), 'utf8'));
+  assert.ok(tombstones.bbbbbbbbbbb1 && tombstones.bbbbbbbbbbb2, 'the deletion reaches the peer server');
+  // Blog deployed again: its hostname is no longer dismissed.
+  sites = [...sites, site(5, 'Blog', 'blog.example.com')];
+  await waitFor(() => (settings().webmanagerDismissed || []).length === 0, 15000);
+  s = settings();
+  assert.deepEqual(s.autoDismissed, []);
+});

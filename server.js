@@ -105,6 +105,33 @@ const webmanager = new WebManagerFeed(DATA_DIR, {
     }
     if (changed) { store.saveMonitors(); statusCache.clear(); }
   },
+  // A site deleted in WebManager deletes the monitors that check its hostnames (hostnames another site still serves
+  // are left out, so moving a domain to a new site keeps its monitor). Those hostnames are dismissed so the agents'
+  // tunnel discovery doesn't add the monitors back, and remembered in webmanagerDismissed: when WebManager serves
+  // one of them again, it is un-dismissed and discovery can add its monitor again.
+  onSitesDeleted: (deleted, served) => {
+    let monitorsChanged = false, settingsChanged = false;
+    const settings = store.settings;
+    for (const { site } of deleted) {
+      if (!site.hostnames.length) continue;
+      for (const m of store.monitors.filter(x => monitorMatches(x, site))) {
+        removeMonitor(m);
+        monitorsChanged = true;
+        console.log(`[webmanager] Deleted monitor "${m.name}": site "${site.name}" was deleted in WebManager`);
+      }
+      settings.autoDismissed = [...new Set([...(settings.autoDismissed || []), ...site.hostnames])].slice(-500);
+      settings.webmanagerDismissed = [...new Set([...(settings.webmanagerDismissed || []), ...site.hostnames])].slice(-500);
+      settingsChanged = true;
+    }
+    const back = (settings.webmanagerDismissed || []).filter(h => served.has(h));
+    if (back.length) {
+      settings.autoDismissed = (settings.autoDismissed || []).filter(h => !back.includes(h));
+      settings.webmanagerDismissed = settings.webmanagerDismissed.filter(h => !back.includes(h));
+      settingsChanged = true;
+    }
+    if (settingsChanged) store.saveSettings();
+    if (monitorsChanged) { store.saveMonitors(); store.saveTombstones(); statusCache.clear(); }
+  },
 });
 if (!webmanager.enabled && (process.env.WEBMANAGER_STATUS_URLS || process.env.WEBMANAGER_STATUS_TOKEN)) {
   console.warn('[webmanager] Set both WEBMANAGER_STATUS_URLS and WEBMANAGER_STATUS_TOKEN to show WebManager\'s status feed (one of them is missing, so it stays off).');
@@ -149,6 +176,16 @@ if (PEER_TOKEN) {
     }
   }
 }
+// Delete a monitor (the caller saves monitors.json and tombstones.json). The tombstone lets the deletion reach the
+// peer server.
+function removeMonitor(m) {
+  const at = store.monitors.indexOf(m);
+  if (at !== -1) store.monitors.splice(at, 1);
+  scheduler.remove(m.id);
+  store.deleteHistory(m.id);
+  store.tombstones[m.id] = Date.now();
+}
+
 // Public hostnames served by the agents' Cloudflare tunnels become HTTP monitors automatically.
 // Deleting one of those monitors remembers the hostname so it isn't added back.
 infra.onPublic = (list, agent) => {
@@ -737,11 +774,8 @@ async function handleApi(req, res, url) {
         store.settings.autoDismissed = [...new Set([...(store.settings.autoDismissed || []), m.autoHost])].slice(-500);
         store.saveSettings();
       }
-      store.monitors.splice(idx, 1);
-      scheduler.remove(id);
-      store.deleteHistory(id);
+      removeMonitor(m);
       store.saveMonitors();
-      store.tombstones[id] = Date.now();
       store.saveTombstones();
       return send(res, 200, { ok: true });
     }
