@@ -35,7 +35,7 @@ Read endpoints (`/api/status`, `GET /api/monitors/:id`) are public when *Public 
 | DELETE | `/api/monitors/:id` | admin | Delete a monitor and its history. |
 | POST | `/api/monitors/:id/check` | admin | Run a check now; returns the updated monitor. |
 | GET | `/api/settings` | admin | Current settings. |
-| PUT | `/api/settings` | control | Update `title`, `webhooks` (array or newline-separated string), `publicDashboard`, `publicShowTargets`. |
+| PUT | `/api/settings` | control | Update `title`, `webhooks` (array or newline-separated string), `publicDashboard`, `publicShowTargets`, `webmanagerAlerts`. |
 | POST | `/api/settings/test-notification` | control | Send a test message to all webhooks. |
 | GET | `/api/oauth/clients` | admin | Claude connector: `{ enabled, url, reason, clients: [{ id, name, redirectHost, accounts, connectedAt, lastUsedAt }] }`. |
 | DELETE | `/api/oauth/clients/:id` | control | Revoke a connected client (all its tokens stop working). |
@@ -52,6 +52,7 @@ Read endpoints (`/api/status`, `GET /api/monitors/:id`) are public when *Public 
 | POST | `/api/infra/:agent/tasks/:id/cancel` | control | Cancel a message the agent has not picked up yet. |
 | DELETE | `/api/infra/:agent/tasks/:id` | control | Delete a message and its answer (`/api/infra/_all/groups/:group` for a datacenter message). |
 | POST / DELETE | `/api/infra/chats`, `/api/infra/chats/:id`, `/api/infra/chats/:id/rename` | control | Create (`{"scope", "title"?}`), delete and rename (`{"title"}`) chats. |
+| GET | `/api/webmanager` | admin | WebManager's status feed: `{ enabled, pollMs, sitesFrom, servers: [{ id, url, name, reachable, error, fails, checkedAt, lastOkAt, sitesShown, data, fromGroup, agentDown }], sites: [{ …feed fields, monitor, restartsRoseAt }] }`, or `{ enabled: false }`. Signed in only, whatever `PUBLIC_DASHBOARD` says. |
 | GET | `/api/servers` | admin | The two status servers (um-ha pair): versions, roles, auto-install. |
 | POST | `/api/servers/control` | control | `{"action": "check" \| "install" \| "auto_on" \| "auto_off" \| "sync_now", "target": "self" \| "peer", "commit"?}`. |
 | POST | `/api/agent/report`, `/api/agent/sync` | agent token | Used by the agents (report every 5 min; quick sync / long-poll for new work and live progress). |
@@ -191,3 +192,4 @@ Tools (arguments in brackets are optional; lists take `limit` (default 50, max 2
 | `get_claude_usage` | [agent] | today / week / month {runs, input, output, cache_read, cache_write, cost} + last 15 runs {t, agent, kind, label, tokens, cost} |
 | `list_services` | [agent], [status: up\|down\|stale] | agent, container, vmid, ip, port, check, process, status, since, uptime_24h, last_check_at, response_ms |
 | `get_ha_status` | — | role, epoch, last_sync_at, peer_reachable, peer_healthy (all `null` without um-ha) |
+| `get_webmanager` | [server], [status] | `enabled`, `sites_from`, `servers` [{name, url, reachable, error, consecutive_failures, role, version, update, cpu/memory/disk, replication, failover, health, backups, …}], `sites` (paged) [{id, name, hostnames, kind, status, up, uptime_30d, up_source (monitor\|webmanager), source, app}]. `server` = hostname or URL; `status` = up, down or a WebManager status |
