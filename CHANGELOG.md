@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.22.0](https://github.com/coolguy1333/homelab-status/compare/v2.21.0...v2.22.0) (2026-11-29)
+
+
+### Features
+
+* deploy scripts default to your repository, default route and an HAProxy template ([51fd03d](https://github.com/coolguy1333/homelab-status/commit/51fd03defc4c879ae05a5d284e7a4d760614fed3))
+* make the dashboard and agents usable for other homelabs ([39b1bbe](https://github.com/coolguy1333/homelab-status/commit/39b1bbe13a19e22b7f9d274c251c78adfd09766b))
+* optional password sign-in and a how-to-reach-your-agents setting ([8ef0304](https://github.com/coolguy1333/homelab-status/commit/8ef030412558675fc72a22637ddd419440bbf380))
+* render the agent's CLAUDE.md from config.json ([2b1dd68](https://github.com/coolguy1333/homelab-status/commit/2b1dd6844b6ae20ffddb3c5d77bab7ceb89c3578))
+
 ## [2.21.0](https://github.com/coolguy1333/homelab-status/compare/v2.20.0...v2.21.0) (2026-11-29)
 
 
