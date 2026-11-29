@@ -1,0 +1,117 @@
+# HAProxy on the tunnel connectors, rendered by install-haproxy.sh (see README.md).
+# Each section is left out when its addresses weren't given.
+global
+    log /dev/log local0 warning
+    maxconn 4096
+    user haproxy
+    group haproxy
+    daemon
+
+defaults
+    mode http
+    log global
+    option dontlognull
+    timeout connect 3s
+    timeout client 120s
+    timeout server 120s
+    timeout tunnel 1h
+    retries 2
+    option redispatch
+
+#if webmanager
+# WebManager failover (wm-ha on both WebManager servers). cloudflared ->
+# http://localhost:8081 -> whichever WebManager is the active primary
+# (Host wm-ha.internal /active = 200). If neither is active (e.g. the primary
+# just died and the replica hasn't promoted itself yet), fall back to any
+# server whose /healthz answers, so static sites keep working.
+frontend webmanager
+    bind 127.0.0.1:8081
+#if status_host
+    # The status site's hostname, if a wildcard tunnel route brings it here.
+    acl host_upt hdr(host),field(1,:) -i __STATUS_HOST__
+    use_backend uptime if host_upt
+#endif
+    default_backend webmanager
+
+backend webmanager
+    balance first
+    server wm1 __WM1__:__WM_PORT__ track chk_active/wm1
+    server wm2 __WM2__:__WM_PORT__ track chk_active/wm2
+    server wm1-any __WM1__:__WM_PORT__ backup track chk_health/wm1
+    server wm2-any __WM2__:__WM_PORT__ backup track chk_health/wm2
+
+backend chk_active
+    option httpchk
+    http-check send meth GET uri /active ver HTTP/1.1 hdr Host wm-ha.internal
+    http-check expect status 200
+    default-server inter 3s fall 2 rise 2
+    server wm1 __WM1__:__WM_PORT__ check
+    server wm2 __WM2__:__WM_PORT__ check
+
+backend chk_health
+    option httpchk
+    http-check send meth GET uri /healthz ver HTTP/1.1 hdr Host 127.0.0.1
+    http-check expect status 200
+    default-server inter 3s fall 2 rise 3
+    server wm1 __WM1__:__WM_PORT__ check
+    server wm2 __WM2__:__WM_PORT__ check
+
+#endif
+#if status
+# Homelab Status (deploy/uptime-ha): traffic goes to whichever server has
+# :__UM_HA_PORT__/active = 200 (the primary with a healthy app). If neither does
+# (um-ha itself down), fall back to any app that answers /api/health.
+# Tunnel service: http://localhost:8082.
+frontend uptime
+    bind 127.0.0.1:8082
+    default_backend uptime
+
+backend uptime
+    balance first
+    server um1 __UM1__:__UM_PORT__ track chk_um_active/um1
+    server um2 __UM2__:__UM_PORT__ track chk_um_active/um2
+    server um1-any __UM1__:__UM_PORT__ backup track chk_um_health/um1
+    server um2-any __UM2__:__UM_PORT__ backup track chk_um_health/um2
+
+backend chk_um_active
+    option httpchk
+    http-check send meth GET uri /active ver HTTP/1.1 hdr Host um-ha
+    http-check expect status 200
+    default-server inter 2s fall 2 rise 2
+    server um1 __UM1__:__UM_HA_PORT__ check
+    server um2 __UM2__:__UM_HA_PORT__ check
+
+backend chk_um_health
+    option httpchk
+    http-check send meth GET uri /api/health ver HTTP/1.1 hdr Host 127.0.0.1
+    http-check expect status 200
+    default-server inter 3s fall 2 rise 2
+    server um1 __UM1__:__UM_PORT__ check
+    server um2 __UM2__:__UM_PORT__ check
+
+#endif
+#if proxmox
+# Proxmox web UI: the first host, the second if the first's :8006 stops
+# answering. TCP passthrough keeps Proxmox's own TLS, noVNC/xterm.js
+# websockets and API untouched; the tunnel service is https://localhost:8006
+# with "No TLS Verify" on.
+frontend proxmox
+    mode tcp
+    bind 127.0.0.1:8006
+    default_backend proxmox
+
+backend proxmox
+    mode tcp
+    balance first
+    option httpchk
+    http-check send meth GET uri / ver HTTP/1.1 hdr Host localhost
+    http-check expect status 200
+    default-server inter 3s fall 2 rise 2 check-ssl verify none
+    server pve1 __PVE1__:8006 check
+    server pve2 __PVE2__:8006 check backup
+
+#endif
+listen stats
+    bind 127.0.0.1:8404
+    stats enable
+    stats uri /

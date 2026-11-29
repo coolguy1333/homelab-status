@@ -44,7 +44,12 @@
       <section id="locked" class="card locked" hidden>
         <h2>This dashboard is private</h2>
         <p id="lockedHint">Open it through Cloudflare Access to sign in.</p>
-        <button class="btn primary" data-action="login">Sign in again</button>
+        <form id="pwLogin" class="pw-login" hidden>
+          <input type="password" name="password" autocomplete="current-password" placeholder="Admin password" required>
+          <button type="submit" class="btn primary">Sign in</button>
+          <p class="form-error" role="alert"></p>
+        </form>
+        <button class="btn primary" data-action="login" id="accessLoginBtn">Sign in again</button>
       </section>
 
       <section class="view" data-view="overview" hidden><div id="v-overview"></div></section>
@@ -176,6 +181,9 @@
         <textarea name="webhooks" rows="3" spellcheck="false" placeholder="https://discord.com/api/webhooks/…"></textarea>
       </label>
       <p class="hint" id="envWebhookHint" hidden>Webhooks from <code>NOTIFY_WEBHOOK_URL</code> are also used.</p>
+      <label>How to reach your agents <span class="muted">(added to every "Copy plan" hand-off for Claude Code; empty = left out)</span>
+        <textarea name="agentAccess" rows="2" maxlength="1000" spellcheck="false" placeholder="e.g. You can SSH to the agent containers over Tailscale (agent1 100.64.0.1 on host pve1 192.168.1.10) and from there reach the Proxmox hosts as root via the agent user's key."></textarea>
+      </label>
       <div class="checks">
         <label class="check"><input type="checkbox" name="publicDashboard"> Public dashboard (anyone can view status without logging in)</label>
         <label class="check"><input type="checkbox" name="publicShowTargets"> Show URLs / IP addresses to public visitors</label>

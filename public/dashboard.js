@@ -340,7 +340,9 @@ const Dash = (() => {
   function rememberPlan(t) {
     const text = String(t.output || '');
     const m = text.match(HANDOFF);
-    if (m) plans.set(t.id, `Fix this in my homelab. You can SSH to the connector containers over Tailscale (connector1 100.111.125.58 on host GOD 192.168.10.23, connector2 100.73.184.67 on host HELP 192.168.10.81) and from there reach the Proxmox hosts as root via the agent user's key.\n\nThe ${t.agentName || 'agent'} agent wrote this plan:\n\n${text.slice(m.index + m[0].length).trim()}`);
+    // Settings → "How to reach your agents" (empty = no such sentence).
+    const reach = String((st.data && st.data.agentAccess) || '').trim();
+    if (m) plans.set(t.id, `Fix this in my homelab.${reach ? ` ${reach}` : ''}\n\nThe ${t.agentName || 'agent'} agent wrote this plan:\n\n${text.slice(m.index + m[0].length).trim()}`);
   }
 
   // ------------------------------------------------------------ small pieces

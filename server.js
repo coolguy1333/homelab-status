@@ -112,7 +112,7 @@ if (!webmanager.enabled && (process.env.WEBMANAGER_STATUS_URLS || process.env.WE
 let oauth = null, connector = null;
 if (MCP_ENABLED && !PUBLIC_URL) console.warn('[mcp] The Claude connector needs PUBLIC_URL (its OAuth issuer and /mcp address): it is off until PUBLIC_URL is set.');
 if (MCP_ENABLED && PUBLIC_URL) {
-  oauth = new OAuthStore(DATA_DIR, { redirectAllowlist: MCP_REDIRECT_ALLOWLIST, isAllowed: email => auth.isAllowedEmail(email) });
+  oauth = new OAuthStore(DATA_DIR, { redirectAllowlist: MCP_REDIRECT_ALLOWLIST, isAllowed: email => auth.isAllowedGrant(email) });
   connector = new Connector({
     publicUrl: PUBLIC_URL, auth, oauth, version: VERSION,
     tools: createTools({ store, infra, webmanager, version: VERSION, umHaUrl: UM_HA_URL }),
@@ -569,7 +569,22 @@ async function handleApi(req, res, url) {
     return send(res, 200, { ...base, ...statusParts(authed) });
   }
 
-  // Signing in and out happens at Cloudflare Access (the dashboard links to /cdn-cgi/access/logout).
+  // Signing in and out happens at Cloudflare Access (the dashboard links to /cdn-cgi/access/logout), or, with
+  // AUTH_MODE=password, here: the admin password gives an HttpOnly session cookie.
+  if (p === '/api/auth/login' && method === 'POST' && auth.mode === 'password') {
+    if (needJson()) return;
+    const body = await readBody(req, 4096);
+    const ip = clientIp(req);
+    if (auth.loginBlocked(ip)) return send(res, 429, { error: 'Too many wrong passwords. Wait a minute.' });
+    const token = auth.login(String(body.password || ''), ip);
+    if (!token) return send(res, 401, { error: 'Wrong password' });
+    return send(res, 200, { ok: true }, { 'Set-Cookie': auth.sessionCookie(token, isSecure(req)) });
+  }
+  if (p === '/api/auth/logout' && method === 'POST' && auth.mode === 'password') {
+    if (needJson()) return;
+    auth.logout(req);
+    return send(res, 200, { ok: true }, { 'Set-Cookie': auth.sessionCookie('', isSecure(req)) });
+  }
 
   // ---- settings
   if (p === '/api/settings') {
@@ -602,6 +617,7 @@ async function handleApi(req, res, url) {
       if ('publicShowTargets' in body) s.publicShowTargets = bool(body.publicShowTargets);
       if ('publicDashboard' in body) s.publicDashboard = bool(body.publicDashboard);
       if ('webmanagerAlerts' in body) s.webmanagerAlerts = bool(body.webmanagerAlerts);
+      if ('agentAccess' in body) s.agentAccess = String(body.agentAccess ?? '').trim().slice(0, 1000);
       store.saveSettings();
       return send(res, 200, s);
     }
@@ -772,7 +788,7 @@ async function handleApi(req, res, url) {
   // it names hosts, containers and IPs, and lets you send the agents work.
   if (p === '/api/infra' && method === 'GET') {
     if (needAuth()) return;
-    return send(res, 200, { agents: infra.summary(), services: infra.services(), core: infra.coreSummary(), chats: infra.chatList(), updateLease: infra.leaseInfo(), serverTime: Date.now() });
+    return send(res, 200, { agents: infra.summary(), services: infra.services(), core: infra.coreSummary(), chats: infra.chatList(), updateLease: infra.leaseInfo(), agentAccess: store.settings.agentAccess || '', serverTime: Date.now() });
   }
 
   // WebManager's status feed: signed-in only (like /api/infra), whatever PUBLIC_DASHBOARD says. Never part of
@@ -905,9 +921,10 @@ server.listen(PORT, HOST, () => {
   console.log(infra.enabled ? `Infrastructure agents: ${[...infra.tokens.keys()].join(', ')}` : 'Infrastructure agents: none (set AGENT_TOKENS)');
   if (PEER_URLS.length) console.log(`Federated with ${PEER_URLS.length} peer server(s): ${PEER_URLS.join(', ')} (monitor sync ${SYNC_MONITORS ? 'on' : 'off - set PEER_TOKEN'})`);
   const m = auth.methods();
-  console.log(m.cloudflare ? `Sign-in: Cloudflare Access (${m.team})${auth.admins.length ? `, limited to ${auth.admins.join(', ')}, who can also control agents and servers` : ' - view only: nobody can control agents or servers until ADMIN_EMAILS is set'}` : 'Sign-in: none - set CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD');
+  if (m.password) console.log(`Sign-in: the admin password (AUTH_MODE=password)${m.cloudflare ? `, and Cloudflare Access (${m.team})` : ''}`);
+  else console.log(m.cloudflare ? `Sign-in: Cloudflare Access (${m.team})${auth.admins.length ? `, limited to ${auth.admins.join(', ')}, who can also control agents and servers` : ' - view only: nobody can control agents or servers until ADMIN_EMAILS is set'}` : 'Sign-in: none - set CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD');
   console.log(`API token: ${auth.controlToken ? 'can control agents and servers (CONTROL_API_TOKEN=1)' : 'read-only for agents and servers (set CONTROL_API_TOKEN=1 to change that)'}`);
-  if (connector) console.log(`Claude connector: ${PUBLIC_URL}/mcp${m.cloudflare ? '' : ' (needs Cloudflare Access to connect)'}`);
+  if (connector) console.log(`Claude connector: ${PUBLIC_URL}/mcp${m.password ? ' (connect while signed in with the admin password)' : m.cloudflare ? '' : ' (needs Cloudflare Access to connect)'}`);
   if (auth.generated) {
     console.log('');
     console.log('  An API token (ADMIN_PASSWORD) was generated for you:');

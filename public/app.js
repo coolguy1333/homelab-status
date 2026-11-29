@@ -365,8 +365,11 @@ function render() {
   const d = state.data;
   if (!d) return;
   $('#siteTitle').textContent = d.title;
-  $('#loginBtn').hidden = !(d.authed && d.user && d.user.method === 'cloudflare');
-  $('#lockedHint').textContent = d.auth && d.auth.cloudflare ? 'Open it through Cloudflare Access to sign in.' : 'Sign-in is not set up: the server needs CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD (Cloudflare Access).';
+  const pwMode = Boolean(d.auth && d.auth.password);
+  $('#loginBtn').hidden = !(d.authed && d.user && (d.user.method === 'cloudflare' || d.user.method === 'password'));
+  $('#lockedHint').textContent = pwMode ? 'Sign in with the admin password.' : d.auth && d.auth.cloudflare ? 'Open it through Cloudflare Access to sign in.' : 'Sign-in is not set up: the server needs CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD (Cloudflare Access).';
+  $('#pwLogin').hidden = !pwMode;
+  $('#accessLoginBtn').hidden = pwMode;
   renderUser(d);
   $('#addBtn').hidden = !d.authed;
   $('#settingsBtn').hidden = !d.authed;
@@ -550,7 +553,28 @@ $('#monitorForm').addEventListener('submit', async e => {
   }
 });
 
-function logout() { location.href = '/cdn-cgi/access/logout'; }
+// AUTH_MODE=password signs out here; otherwise at Cloudflare Access.
+async function logout(e) {
+  if (state.data && state.data.auth && state.data.auth.password && (!state.data.user || state.data.user.method !== 'cloudflare')) {
+    if (e) e.preventDefault();
+    try { await api('api/auth/logout', { method: 'POST', body: {} }); } catch { /* signed out anyway */ }
+    if ($('#settingsDialog').open) $('#settingsDialog').close();
+    return refresh();
+  }
+  location.href = '/cdn-cgi/access/logout';
+}
+
+$('#pwLogin').addEventListener('submit', async e => {
+  e.preventDefault();
+  const form = e.target;
+  try {
+    await api('api/auth/login', { method: 'POST', body: { password: form.password.value } });
+    form.reset();
+    $('.form-error', form).textContent = '';
+    refresh();
+  } catch (err) { $('.form-error', form).textContent = err.message; }
+});
+$('#loginBtn').addEventListener('click', logout);
 
 async function openSettings() {
   try {
@@ -563,6 +587,7 @@ async function openSettings() {
     form.publicDashboard.checked = s.publicDashboard;
     form.publicShowTargets.checked = s.publicShowTargets;
     form.webmanagerAlerts.checked = Boolean(s.webmanagerAlerts);
+    form.agentAccess.value = s.agentAccess || '';
     $('#wmAlertsField').hidden = !(s.webmanager && s.webmanager.configured);
     $('#envWebhookHint').hidden = !s.envWebhooks;
     const a = s.auth || {};
@@ -570,7 +595,8 @@ async function openSettings() {
     const who = state.data && state.data.user;
     $('#authInfo').innerHTML = [
       who ? `<div>Signed in as <b>${esc(who.email || who.name)}</b>${who.method === 'cloudflare' ? ' (Cloudflare Access)' : who.method === 'token' ? ' (API token)' : ''}</div>` : '',
-      `<div>Sign-in: <b>${a.cloudflare ? `Cloudflare Access (${esc(a.team)})` : 'not set up'}</b>${a.cloudflare ? ` — ${(a.adminEmails || []).length ? `limited to ${esc(a.adminEmails.join(', '))}` : 'whoever your Access policy lets in'}` : ' — set CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD'}</div>`,
+      a.password ? '<div>Sign-in: <b>admin password</b> (AUTH_MODE=password)</div>' : '',
+      a.password && !a.cloudflare ? '' : `<div>Sign-in: <b>${a.cloudflare ? `Cloudflare Access (${esc(a.team)})` : 'not set up'}</b>${a.cloudflare ? ` — ${(a.adminEmails || []).length ? `limited to ${esc(a.adminEmails.join(', '))}` : 'whoever your Access policy lets in'}` : ' — set CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD'}</div>`,
       `<div>API token (ADMIN_PASSWORD) from ${esc(a.tokenSource || '')}</div>`,
       state.data && !state.data.canControl ? '<div><b>View only:</b> you can see these settings but not change them (only the emails in ADMIN_EMAILS can).</div>' : '',
       peers.count
@@ -612,7 +638,7 @@ $('#settingsForm').addEventListener('submit', async e => {
   try {
     await api('api/settings', {
       method: 'PUT',
-      body: { title: form.title.value, serverName: form.serverName.value, webhooks: form.webhooks.value, publicDashboard: form.publicDashboard.checked, publicShowTargets: form.publicShowTargets.checked, webmanagerAlerts: form.webmanagerAlerts.checked },
+      body: { title: form.title.value, serverName: form.serverName.value, webhooks: form.webhooks.value, publicDashboard: form.publicDashboard.checked, publicShowTargets: form.publicShowTargets.checked, webmanagerAlerts: form.webmanagerAlerts.checked, agentAccess: form.agentAccess.value },
     });
     $('#settingsDialog').close();
     toast('Settings saved');

@@ -1,0 +1,26 @@
+{
+  "name": "connector1",
+  "host": "192.168.10.23",
+  "self_vmid": 200,
+  "token": "not-a-real-token",
+  "pbs": {
+    "server": "192.168.10.245",
+    "name": "HOLY",
+    "datastore": "WD-8tb"
+  },
+  "status_url": "upt.webmgr.dev",
+  "ha_pairs": [
+    {
+      "name": "Status site",
+      "status_site": true,
+      "about": "this dashboard",
+      "text": "CT 214 `UptimeMonitor` on GOD (preferred primary) and\n  CT 215 `UptimeMonitor2` on HELP. `um-ha.service` runs `uptime-monitor.service` only on the primary and\n  copies its data to the replica every 5 s. It fails over after 60 s and fails back to GOD 2 minutes after\n  GOD is healthy again. Role: `pct exec <vmid> -- curl -s 127.0.0.1:8099/role`. Logs: `journalctl -u um-ha`.\n  Starting `uptime-monitor` on the replica does nothing (um-ha stops it again within seconds). Restarting\n  `um-ha` is safe. The app updates itself from GitHub (`um-update.timer`; it tests, backs up and rolls back by\n  itself; state in `/var/lib/um-ha/update.json`). The owner manages both servers on the dashboard's **Servers** page. Settings are in\n  `/etc/uptime-monitor.env`, which must stay identical on both."
+    },
+    {
+      "name": "WebManager",
+      "text": "CT 212 `WebManager` on GOD (preferred primary) and CT 213 `WebManager2` on HELP, run by\n  `wm-ha.timer` (`journalctl -u wm-ha`). On the replica, its app containers stay stopped on purpose."
+    },
+    "The connectors' HAProxy (`127.0.0.1:8081` WebManager, `:8082` status site, `:8006` Proxmox UI) sends tunnel\n  traffic to whichever server is active. Stats: `curl -s 'http://127.0.0.1:8404/;csv'` in a connector.",
+    "Rolling back a snapshot of the *primary* also rolls back its data. If the primary needs a rollback, prefer\n  letting the replica take over first (stop `um-ha` and `uptime-monitor` on the primary, and wait for\n  the replica to promote itself)."
+  ]
+}

@@ -2,19 +2,68 @@
 # Install / upgrade the homelab agent automation on a connector container. Run as root in the connector.
 #   bash install.sh <name> <proxmox-host-ip> <own-vmid> [update-time HH:MM] [site-url ...]
 #   e.g. bash install.sh connector1 192.168.10.23 200 04:00 https://status.example.com
+#   bash install.sh --print-claude-md [config.json]   print the CLAUDE.md this config renders (installs nothing)
 # Re-running keeps the existing token and config, and updates the scripts, units, and firewall.
+#
+# CLAUDE.md is rendered from CLAUDE.md.tmpl with config.json (see docs/BRING_YOUR_OWN.md):
+#   pbs.server / pbs.name / pbs.datastore   the backup server sections (left out without pbs.server)
+#   ha_pairs                                high-availability pairs (section left out when empty)
+#   status_url                              the status site's address, shown with the pair marked "status_site"
 set -euo pipefail
-NAME=${1:?name}; HOST=${2:?proxmox host ip}; VMID=${3:?own vmid}; UPDATE_AT=${4:-04:00}; shift 4 || true
-SITES=("$@")
 HERE=$(cd "$(dirname "$0")" && pwd)
 A=/home/agent/agent
+
+# render_claude_md <config.json> <template>: prints CLAUDE.md. "<!-- if pbs -->" / "<!-- if ha_pairs -->" ...
+# "<!-- endif -->" blocks are left out when those values are missing.
+render_claude_md() {
+python3 - "$1" "$2" <<'PYEOF'
+import json, re, sys
+cfg_path, tmpl_path = sys.argv[1:3]
+cfg = json.load(open(cfg_path))
+pbs = cfg.get("pbs") or {}
+server, name, store = (str(pbs.get(k) or "").strip() for k in ("server", "name", "datastore"))
+pairs = cfg.get("ha_pairs") or []
+status_url = str(cfg.get("status_url") or "").strip()
+
+def bullet(p):
+    if isinstance(p, str):
+        return "- " + p
+    about = ([f"`{status_url}`"] if p.get("status_site") and status_url else []) + ([str(p["about"])] if p.get("about") else [])
+    return f"- **{p.get('name') or 'HA pair'}**" + (f" ({', '.join(about)})" if about else "") + f": {p.get('text', '')}"
+
+on = {"pbs": bool(server), "ha_pairs": bool(pairs)}
+out, keep = [], [True]
+for line in open(tmpl_path).read().split("\n"):
+    m = re.fullmatch(r"<!-- if (\w+) -->", line.strip())
+    if m:
+        keep.append(keep[-1] and on.get(m.group(1), False))
+    elif line.strip() == "<!-- endif -->":
+        keep.pop()
+    elif keep[-1]:
+        out.append(line)
+text = "\n".join(out)
+subs = {
+    "__NAME__": str(cfg.get("name", "")), "__HOST__": str(cfg.get("host", "")), "__SELF_VMID__": str(cfg.get("self_vmid", "")),
+    "__PBS_NAME_Q__": f' "{name}"' if name else "", "__PBS_DATASTORE_S__": f" Datastore: `{store}`." if store else "",
+    "__PBS_REACH__": "the backup server, " if server else "", "__PBS__": server,
+}
+for k in sorted(subs, key=len, reverse=True):
+    text = text.replace(k, subs[k])
+sys.stdout.write(text.replace("__HA_PAIRS__", "\n".join(bullet(p) for p in pairs)))
+PYEOF
+}
+
+if [ "${1:-}" = "--print-claude-md" ]; then
+  render_claude_md "${2:-$A/config.json}" "$HERE/CLAUDE.md.tmpl"
+  exit 0
+fi
+
+NAME=${1:?name}; HOST=${2:?proxmox host ip}; VMID=${3:?own vmid}; UPDATE_AT=${4:-04:00}; shift 4 || true
+SITES=("$@")
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 
 install -d -o agent -g agent -m 700 "$A" "$A/logs"
 install -o agent -g agent -m 755 "$HERE/hl_agent.py" "$A/hl_agent.py"
-PBS_IP=$(python3 -c "import json;print((json.load(open('$A/config.json')).get('pbs') or {}).get('server','192.168.10.245'))" 2>/dev/null || echo 192.168.10.245)
-sed -e "s/__NAME__/$NAME/g" -e "s/__HOST__/$HOST/g" -e "s/__SELF_VMID__/$VMID/g" -e "s/__PBS__/$PBS_IP/g" "$HERE/CLAUDE.md.tmpl" > "$A/CLAUDE.md"
-chown agent:agent "$A/CLAUDE.md"
 
 # config.json: keep the token if one exists; set the host, vmid, and (if given) site URLs.
 python3 - "$A/config.json" "$NAME" "$HOST" "$VMID" "$UPDATE_AT" "${SITES[@]}" <<'EOF'
@@ -31,17 +80,17 @@ if sites:
     cfg["site_urls"] = sites
 cfg.setdefault("keep_snapshots", 3)
 cfg.setdefault("exclude_vmids", [])
-cfg.setdefault("core", [
-    {"name": "GOD", "ip": "192.168.10.23", "role": "Proxmox host", "ports": [8006, 22]},
-    {"name": "HELP", "ip": "192.168.10.81", "role": "Proxmox host", "ports": [8006, 22]},
-    {"name": "HOLY", "ip": "192.168.10.245", "role": "PBS backup server", "ports": [8007, 22]},
-])
+# Servers every agent pings and port-checks (Core servers on the dashboard). Empty for a new install; an existing
+# config.json keeps its list. Example: [{"name": "pve1", "ip": "192.168.1.10", "role": "Proxmox host", "ports": [8006, 22]}]
+cfg.setdefault("core", [])
 fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w") as f:
     json.dump(cfg, f, indent=2)
 os.replace(path + ".tmp", path)
 EOF
 chown agent:agent "$A/config.json"; chmod 600 "$A/config.json"
+render_claude_md "$A/config.json" "$HERE/CLAUDE.md.tmpl" > "$A/CLAUDE.md"
+chown agent:agent "$A/CLAUDE.md"
 
 cat > /etc/systemd/system/hl-report.service <<EOF
 [Unit]

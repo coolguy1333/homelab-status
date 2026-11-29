@@ -27,7 +27,7 @@ Runs every 5 s from `wm-ha.timer` on both servers.
 
 - **Replica:** if the primary's `/healthz` has been failing for 60 seconds
   (`FAIL_AFTER`, measured in time, with at least `MIN_FAILS` = 5 checks in a
-  row) and the gateway `192.168.10.1` still answers a ping, it runs
+  row) and the gateway (`GATEWAY`, default: the default route) still answers a ping, it runs
   `webmanager-promote --yes`. Apps then start from the last synced data.
 - **Primary:** if the peer is also primary with a newer epoch (the mtime of
   `/var/lib/webmanager/promoted`; 0 = never promoted), this server is the
@@ -63,17 +63,29 @@ Install or update (as root inside each WebManager CT):
 
 ```bash
 bash install.sh <this server's IP> <the other server's IP>
+# (WM_REPO=<WebManager git URL> only if /root/webmanager isn't cloned yet; GATEWAY defaults to the default route)
 # CT 212: bash install.sh 192.168.10.20 192.168.10.116 preferred
 # CT 213: bash install.sh 192.168.10.116 192.168.10.20
 ```
 
 Logs: `journalctl -u wm-ha`. Config: `/etc/wm-ha.conf` (`FAIL_AFTER`, `MIN_FAILS`, `PREFERRED`, `FAILBACK_AFTER`, `GATEWAY`).
 
-## HAProxy (`haproxy-connector.cfg`)
+## HAProxy (`haproxy-connector.cfg.tmpl`, `install-haproxy.sh`)
 
-Install on each connector as `/etc/haproxy/haproxy.cfg` (the stock file is
-kept as `haproxy.cfg.dist`). It listens on loopback only, so the connectors'
-nftables rules don't change. The stats page is at `http://127.0.0.1:8404/`.
+`install-haproxy.sh` renders the template with your addresses and installs it on a
+connector as `/etc/haproxy/haproxy.cfg` (the stock file is kept as
+`haproxy.cfg.dist`). Sections whose addresses you leave out are left out. An existing
+connector config is never changed unless you pass `--force`: the rendered file is
+written next to it as `haproxy.cfg.new` so you can diff it. `--print` only prints it.
+
+```bash
+# on each connector, as root (this homelab's addresses):
+bash install-haproxy.sh --webmanager 192.168.10.20,192.168.10.116 --status 192.168.10.213,192.168.10.110 \
+  --status-host upt.webmgr.dev --proxmox 192.168.10.81,192.168.10.23
+```
+
+It listens on loopback only, so the connectors' nftables rules don't change. The
+stats page is at `http://127.0.0.1:8404/`.
 
 Health checks must send an IP as the `Host` header. Without one, WebManager's
 nginx routes the request to the site gateway and returns 404.

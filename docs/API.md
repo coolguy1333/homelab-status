@@ -35,7 +35,9 @@ Read endpoints (`/api/status`, `GET /api/monitors/:id`) are public when *Public 
 | DELETE | `/api/monitors/:id` | admin | Delete a monitor and its history. |
 | POST | `/api/monitors/:id/check` | admin | Run a check now; returns the updated monitor. |
 | GET | `/api/settings` | admin | Current settings. |
-| PUT | `/api/settings` | control | Update `title`, `webhooks` (array or newline-separated string), `publicDashboard`, `publicShowTargets`, `webmanagerAlerts`. |
+| PUT | `/api/settings` | control | Update `title`, `webhooks` (array or newline-separated string), `publicDashboard`, `publicShowTargets`, `webmanagerAlerts`, `agentAccess` (≤ 1000 characters, the "How to reach your agents" sentence for hand-off plans). |
+| POST | `/api/auth/login` | — | Only with `AUTH_MODE=password`: `{"password": "<ADMIN_PASSWORD>"}` sets the `hs_session` cookie (HttpOnly, SameSite=Lax, 30 days). Wrong: `401`; 10 wrong in a minute: `429`. |
+| POST | `/api/auth/logout` | — | Only with `AUTH_MODE=password`: ends the session and clears the cookie. |
 | POST | `/api/settings/test-notification` | control | Send a test message to all webhooks. |
 | GET | `/api/oauth/clients` | admin | Claude connector: `{ enabled, url, reason, clients: [{ id, name, redirectHost, accounts, connectedAt, lastUsedAt }] }`. |
 | DELETE | `/api/oauth/clients/:id` | control | Revoke a connected client (all its tokens stop working). |
