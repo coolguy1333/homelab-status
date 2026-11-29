@@ -35,7 +35,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.17.1"
+VERSION = "1.17.2"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -2519,19 +2519,23 @@ def cmd_action(pid):
                     lease_call("release", ls["id"])
             return
         elif kind == "pbs-update":
-            sel = item.get("selected")
-            if sel:
-                event("info", f"Updating {len(sel)} selected package(s) on the backup server (approved)")
-                names = " ".join(shlex.quote(n) for n in sel)
-                rc, out = pbs_ssh(f"apt-get update -q >/dev/null 2>&1; {APT_ENV} apt-get {APT_OPTS} install --only-upgrade {names} 2>&1 | tail -40", 3600)
-            else:
-                event("info", "Updating the backup server (approved)")
-                rc, out = pbs_ssh(f"apt-get update -q >/dev/null 2>&1; {APT_ENV} apt-get {APT_OPTS} dist-upgrade 2>&1 | tail -40", 3600)
-            event("info" if "E: " not in out and rc == 0 else "error",
-                  f"Backup server update finished: {out.strip().splitlines()[-1][:300] if out.strip() else 'no output'}")
-            with state() as s:
-                s["pending"].pop(pid, None)
-            check_pbs_updates()   # refreshes the count and the "reboot needed" flag
+            # Same lock as the nightly run and the dashboard's backup server buttons: wait for them instead of
+            # starting a second apt on the backup server.
+            with open(UPDATE_LOCK, "w") as lf:
+                fcntl.flock(lf, fcntl.LOCK_EX)
+                sel = item.get("selected")
+                if sel:
+                    event("info", f"Updating {len(sel)} selected package(s) on the backup server (approved)")
+                    names = " ".join(shlex.quote(n) for n in sel)
+                    rc, out = pbs_ssh(f"apt-get update -q >/dev/null 2>&1; {APT_ENV} apt-get {APT_OPTS} install --only-upgrade {names} 2>&1 | tail -40", 3600)
+                else:
+                    event("info", "Updating the backup server (approved)")
+                    rc, out = pbs_ssh(f"apt-get update -q >/dev/null 2>&1; {APT_ENV} apt-get {APT_OPTS} dist-upgrade 2>&1 | tail -40", 3600)
+                event("info" if "E: " not in out and rc == 0 else "error",
+                      f"Backup server update finished: {out.strip().splitlines()[-1][:300] if out.strip() else 'no output'}")
+                with state() as s:
+                    s["pending"].pop(pid, None)
+                check_pbs_updates()   # refreshes the count and the "reboot needed" flag
         elif kind == "pbs-reboot":
             event("warn", "Rebooting the backup server in 60 s, after any running backup or restore finishes (approved)")
             with state() as s:

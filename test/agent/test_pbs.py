@@ -138,5 +138,26 @@ class PbsActionLockTest(unittest.TestCase):
         self.assertEqual(st["tasks"]["t1"]["status"], "done")
 
 
+class PbsApprovalLockTest(unittest.TestCase):
+    """An approved backup server update (kind "pbs-update") also waits for UPDATE_LOCK before running apt."""
+
+    def test_approved_update_waits_for_the_nightly_run(self):
+        hl, st, cmds = load()
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        hl.UPDATE_LOCK = os.path.join(tmp, ".update.lock")
+        st["pending"]["p1"] = {"id": "p1", "kind": "pbs-update", "status": "approved"}
+        with open(hl.UPDATE_LOCK, "w") as nightly:      # the nightly run holds the lock
+            fcntl.flock(nightly, fcntl.LOCK_EX)
+            th = threading.Thread(target=hl.cmd_action, args=("p1",))
+            th.start()
+            th.join(0.3)
+            self.assertFalse(any("dist-upgrade" in c for c in cmds), "no apt while the nightly run holds the lock")
+            fcntl.flock(nightly, fcntl.LOCK_UN)
+        th.join(5)
+        self.assertTrue(any("dist-upgrade" in c for c in cmds))
+        self.assertNotIn("p1", st["pending"])
+
+
 if __name__ == "__main__":
     unittest.main()
