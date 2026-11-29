@@ -64,3 +64,16 @@ su - agent -c 'python3 ~/agent/hl_agent.py show'              # what would be re
 su - agent -c 'python3 ~/agent/hl_agent.py update --dry-run'  # what tonight's run would do
 journalctl -u hl-report -u hl-update -n 50
 ```
+
+## Releases
+
+Versions (`vMAJOR.MINOR.PATCH`) and GitHub releases are made by [release-please](https://github.com/googleapis/release-please)
+(`.github/workflows/release.yml`):
+
+- Start every commit message and PR title with `fix:` (patch) or `feat:` (minor); `feat!:` or a `BREAKING CHANGE:`
+  footer for breaking changes (major). Other types (`docs:`, `chore:`, `ci:`, `refactor:`, `test:`, `perf:`, `build:`)
+  are allowed but don't make a release. A check on each PR enforces this.
+- Merge PRs with a **merge commit** (not squash), so every commit on the branch reaches `main` as written.
+- release-please keeps one open release PR with the next version and the changelog. Merge it when you want to ship:
+  that bumps `package.json`, tags `vX.Y.Z` and publishes the release.
+- The agent's own `VERSION` in `agent/hl_agent.py` is separate and still bumped by hand.
