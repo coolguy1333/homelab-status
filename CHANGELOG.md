@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.23.0](https://github.com/coolguy1333/homelab-status/compare/v2.22.1...v2.23.0) (2026-11-29)
+
+
+### Features
+
+* delete a site's monitors when the site is deleted in WebManager ([4e24543](https://github.com/coolguy1333/homelab-status/commit/4e2454342c6b23b142207332e37481397b17a256))
+* delete a site's monitors when the site is deleted in WebManager ([39a333d](https://github.com/coolguy1333/homelab-status/commit/39a333da763a2a5944dfdb1d60e02ac328d81a14))
+
 ## [2.22.1](https://github.com/coolguy1333/homelab-status/compare/v2.22.0...v2.22.1) (2026-11-29)
 
 
