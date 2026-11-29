@@ -2,12 +2,14 @@
 # Installs (or updates) Homelab Status with um-ha failover on one of the two status containers.
 # Run as root inside the container, from a checkout of this repo:
 #
-#   UM_HA_TOKEN=<shared secret> [UM_HA_LABEL="GOD · CT 214"] bash deploy/uptime-ha/install.sh <this server's IP> <the other server's IP> [preferred] [--primary]
+#   UM_HA_TOKEN=<shared secret> [UM_HA_LABEL="GOD · CT 214"] [UM_REPO=<git URL>] bash deploy/uptime-ha/install.sh <this server's IP> <the other server's IP> [preferred] [--primary]
 #     UptimeMonitor  (GOD):  ... install.sh 192.168.10.X 192.168.10.Y preferred --primary
 #     UptimeMonitor2 (HELP): ... install.sh 192.168.10.Y 192.168.10.X
 #
 # The app's settings go in /etc/uptime-monitor.env (same file on both servers; see README.md).
 # --primary only matters on the very first install (no /var/lib/um-ha/state.json yet).
+# UM_REPO: the repository the updater pulls (default: the origin of the existing clone, i.e. the checkout you run
+# this from). GATEWAY in a new /etc/um-ha.conf is this machine's default route; an existing GATEWAY is kept.
 # Re-running it is safe: it keeps the data, the settings and the current role.
 set -euo pipefail
 
@@ -25,8 +27,8 @@ for a in "$@"; do
 done
 
 SRC=/opt/homelab-status-src
-REPO=https://github.com/coolguy1333/homelab-status.git
 HERE="$(cd "$(dirname "$0")/../.." && pwd)"
+REPO=${UM_REPO:-$(git -C "$SRC" remote get-url origin 2>/dev/null || git -c safe.directory='*' -C "$HERE" remote get-url origin 2>/dev/null || true)}
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 
 echo "==> Packages"
@@ -36,6 +38,7 @@ echo "    node $(node --version), python $(python3 --version | cut -d' ' -f2)"
 
 echo "==> Source checkout in $SRC (the updater pulls it every 5 minutes)"
 if [ ! -d "$SRC/.git" ]; then
+  [ -n "$REPO" ] || { echo "Set UM_REPO to the git URL of your copy of this repository" >&2; exit 1; }
   if [ "$HERE" != "$SRC" ] && [ -d "$HERE/.git" ]; then
     git -c safe.directory='*' clone -q "$HERE" "$SRC"
     git -C "$SRC" remote set-url origin "$REPO"
@@ -93,7 +96,8 @@ HANDOVER_TIMEOUT=60
 FAILBACK_BACKOFF=1800
 SYNC_EVERY=5
 CHECK_EVERY=2
-GATEWAY=192.168.10.1
+# ping guard before promoting (empty = this machine's default route at the time um-ha starts)
+GATEWAY=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit }}')
 CONF
 fi
 if [ -n "${UM_HA_LABEL:-}" ]; then   # shown on the Servers page, e.g. "GOD · CT 214"

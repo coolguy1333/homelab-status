@@ -36,6 +36,8 @@ exec 9>/run/wm-ha.lock
 flock -n 9 || exit 0
 
 . /etc/wm-ha.conf
+# An explicit GATEWAY in /etc/wm-ha.conf wins; otherwise this machine's default route.
+GATEWAY=${GATEWAY:-$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit }}')}
 FAIL_AFTER=${FAIL_AFTER:-60}
 MIN_FAILS=${MIN_FAILS:-5}
 REJOIN_BACKOFF=${REJOIN_BACKOFF:-600}
@@ -139,7 +141,7 @@ if [[ $role == replica ]]; then
         fi
         exit 0
     fi
-    if ! ping -c 1 -W 2 "$GATEWAY" >/dev/null 2>&1; then
+    if [[ -n $GATEWAY ]] && ! ping -c 1 -W 2 "$GATEWAY" >/dev/null 2>&1; then
         echo "primary unreachable but so is the gateway $GATEWAY: not promoting (this server is probably the one cut off)"
         rm -f "$STATE/fails" "$STATE/fail-since"
         exit 0
