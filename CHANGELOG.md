@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.19.1](https://github.com/coolguy1333/homelab-status/compare/v2.19.0...v2.19.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* backup server update buttons wait for the nightly run ([8f9fd56](https://github.com/coolguy1333/homelab-status/commit/8f9fd567645ebd53127b84275269219b5eb5159f))
+* backup server update buttons wait for the nightly run's update lock ([76546b9](https://github.com/coolguy1333/homelab-status/commit/76546b92069f35f60d15077ab4d8eb5b17d2f915))
+
 ## 2.19.0
 
 The backup server's card on the Updates page works like the Proxmox hosts' cards (agent 1.17.0).
