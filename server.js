@@ -27,6 +27,7 @@ const { Infra } = require('./lib/infra');
 const { OAuthStore, DEFAULT_REDIRECTS } = require('./lib/oauth');
 const { Connector } = require('./lib/connector');
 const { createTools } = require('./lib/mcp');
+const { WebManagerFeed } = require('./lib/webmanager');
 
 const truthy = v => /^(1|true|yes|on)$/i.test(String(v || '').trim());
 
@@ -71,13 +72,33 @@ const scheduler = new Scheduler(store, notifier);
 const selfTracker = new SelfTracker(store, notifier);
 const auth = new Auth(DATA_DIR);
 const infra = new Infra(DATA_DIR, notifier);
+// WebManager's read-only status feed (WEBMANAGER_STATUS_URLS + WEBMANAGER_STATUS_TOKEN; both unset = idle).
+// The monitors and the agents' service checks are passed in so a site or server is never reported twice.
+const webmanager = new WebManagerFeed(DATA_DIR, {
+  urls: process.env.WEBMANAGER_STATUS_URLS,
+  token: process.env.WEBMANAGER_STATUS_TOKEN,
+  pollMs: process.env.WEBMANAGER_POLL_MS,
+  notifier,
+  settings: () => store.settings,
+  context: () => ({
+    monitors: store.monitors.map(m => ({
+      id: m.id, name: m.name, type: m.type, target: m.target, autoHost: m.autoHost || null,
+      status: m.paused ? 'paused' : ((store.history[m.id] || {}).status || 'pending'),
+      uptime30d: round(store.uptime(m.id, 30 * DAY)),
+    })),
+    services: infra.services(),
+  }),
+});
+if (!webmanager.enabled && (process.env.WEBMANAGER_STATUS_URLS || process.env.WEBMANAGER_STATUS_TOKEN)) {
+  console.warn('[webmanager] Set both WEBMANAGER_STATUS_URLS and WEBMANAGER_STATUS_TOKEN to show WebManager\'s status feed (one of them is missing, so it stays off).');
+}
 let oauth = null, connector = null;
 if (MCP_ENABLED && !PUBLIC_URL) console.warn('[mcp] The Claude connector needs PUBLIC_URL (its OAuth issuer and /mcp address): it is off until PUBLIC_URL is set.');
 if (MCP_ENABLED && PUBLIC_URL) {
   oauth = new OAuthStore(DATA_DIR, { redirectAllowlist: MCP_REDIRECT_ALLOWLIST, isAllowed: email => auth.isAllowedEmail(email) });
   connector = new Connector({
     publicUrl: PUBLIC_URL, auth, oauth, version: VERSION,
-    tools: createTools({ store, infra, version: VERSION, umHaUrl: UM_HA_URL }),
+    tools: createTools({ store, infra, webmanager, version: VERSION, umHaUrl: UM_HA_URL }),
     clientIp: req => clientIp(req), isSecure: req => isSecure(req),
   });
 }
@@ -541,6 +562,8 @@ async function handleApi(req, res, url) {
         ...store.settings,
         envWebhooks: Boolean(process.env.NOTIFY_WEBHOOK_URL),
         peers: { count: PEER_URLS.length, sync: SYNC_MONITORS },
+        webmanagerAlerts: Boolean(store.settings.webmanagerAlerts),
+        webmanager: { configured: webmanager.enabled },
         auth: { ...auth.methods(), adminEmails: auth.admins, tokenSource: auth.source },
       });
     }
@@ -561,6 +584,7 @@ async function handleApi(req, res, url) {
       if ('serverName' in body) s.serverName = String(body.serverName ?? '').trim().slice(0, 100);
       if ('publicShowTargets' in body) s.publicShowTargets = bool(body.publicShowTargets);
       if ('publicDashboard' in body) s.publicDashboard = bool(body.publicDashboard);
+      if ('webmanagerAlerts' in body) s.webmanagerAlerts = bool(body.webmanagerAlerts);
       store.saveSettings();
       return send(res, 200, s);
     }
@@ -733,6 +757,13 @@ async function handleApi(req, res, url) {
     return send(res, 200, { agents: infra.summary(), services: infra.services(), core: infra.coreSummary(), chats: infra.chatList(), updateLease: infra.leaseInfo(), serverTime: Date.now() });
   }
 
+  // WebManager's status feed: signed-in only (like /api/infra), whatever PUBLIC_DASHBOARD says. Never part of
+  // /api/status, /api/peer-status or the monitor sync.
+  if (p === '/api/webmanager' && method === 'GET') {
+    if (needAuth()) return;
+    return send(res, 200, { ...webmanager.view(), serverTime: Date.now() });
+  }
+
   // ---- the status servers themselves (um-ha pair): see both, update either, from this one
   if (p === '/api/servers' && method === 'GET') {
     if (needAuth()) return;
@@ -845,6 +876,7 @@ server.listen(PORT, HOST, () => {
   scheduler.start();
   if (PEER_URLS.length) peerHub.start();
   infra.start();
+  webmanager.start();
   setInterval(() => store.saveHistory(), 30e3).unref();
 
   const shown = HOST === '0.0.0.0' || HOST === '::' ? 'localhost' : HOST;
@@ -877,6 +909,7 @@ function shutdown(signal) {
   scheduler.stop();
   peerHub.stop();
   infra.stop();
+  webmanager.stop();
   if (oauth) { oauth.stop(); oauth.save(); }
   store.saveHistory(true);
   selfTracker.shutdown();

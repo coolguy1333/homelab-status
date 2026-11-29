@@ -29,10 +29,10 @@ function setup({ ha = true, ...opts } = {}) {
   return { tools, run, store, infra };
 }
 
-test('13 tools, all read-only, with short descriptions and closed schemas', () => {
+test('15 tools, all read-only, with short descriptions and closed schemas', () => {
   const { tools } = setup();
   assert.deepEqual(tools.map(t => t.name), ['get_overview', 'list_monitors', 'get_monitor', 'list_agents', 'list_containers', 'list_approvals',
-    'list_update_runs', 'get_update_run', 'get_backups', 'list_events', 'get_agent_logs', 'get_claude_usage', 'list_services', 'get_ha_status']);
+    'list_update_runs', 'get_update_run', 'get_backups', 'list_events', 'get_agent_logs', 'get_claude_usage', 'list_services', 'get_ha_status', 'get_webmanager']);
   for (const t of tools) {
     assert.ok(t.description.length > 20 && t.description.length < 260, t.name);
     assert.equal(t.inputSchema.type, 'object');
