@@ -562,6 +562,8 @@ async function openSettings() {
     form.webhooks.value = (s.webhooks || []).join('\n');
     form.publicDashboard.checked = s.publicDashboard;
     form.publicShowTargets.checked = s.publicShowTargets;
+    form.webmanagerAlerts.checked = Boolean(s.webmanagerAlerts);
+    $('#wmAlertsField').hidden = !(s.webmanager && s.webmanager.configured);
     $('#envWebhookHint').hidden = !s.envWebhooks;
     const a = s.auth || {};
     const peers = s.peers || {};
@@ -610,7 +612,7 @@ $('#settingsForm').addEventListener('submit', async e => {
   try {
     await api('api/settings', {
       method: 'PUT',
-      body: { title: form.title.value, serverName: form.serverName.value, webhooks: form.webhooks.value, publicDashboard: form.publicDashboard.checked, publicShowTargets: form.publicShowTargets.checked },
+      body: { title: form.title.value, serverName: form.serverName.value, webhooks: form.webhooks.value, publicDashboard: form.publicDashboard.checked, publicShowTargets: form.publicShowTargets.checked, webmanagerAlerts: form.webmanagerAlerts.checked },
     });
     $('#settingsDialog').close();
     toast('Settings saved');
