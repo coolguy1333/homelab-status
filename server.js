@@ -27,7 +27,7 @@ const { Infra } = require('./lib/infra');
 const { OAuthStore, DEFAULT_REDIRECTS } = require('./lib/oauth');
 const { Connector } = require('./lib/connector');
 const { createTools } = require('./lib/mcp');
-const { WebManagerFeed } = require('./lib/webmanager');
+const { WebManagerFeed, monitorMatches } = require('./lib/webmanager');
 
 const truthy = v => /^(1|true|yes|on)$/i.test(String(v || '').trim());
 
@@ -88,6 +88,23 @@ const webmanager = new WebManagerFeed(DATA_DIR, {
     })),
     services: infra.services(),
   }),
+  // A site paused in WebManager ("stopped") pauses the monitors that check it; started again, it unpauses the
+  // ones it paused (marked pausedBy: 'webmanager'). A monitor you paused yourself is never unpaused.
+  onPausedChange: changes => {
+    let changed = 0;
+    for (const { site, paused } of changes) {
+      for (const m of store.monitors.filter(x => monitorMatches(x, site))) {
+        if (paused && !m.paused) { m.paused = true; m.pausedBy = 'webmanager'; scheduler.reset(m.id); }
+        else if (!paused && m.paused && m.pausedBy === 'webmanager') { m.paused = false; delete m.pausedBy; }
+        else continue;
+        m.updatedAt = Date.now();
+        scheduler.schedule(m, 200);
+        changed++;
+        console.log(`[webmanager] ${paused ? 'Paused' : 'Unpaused'} monitor "${m.name}": site "${site.name}" is ${paused ? 'paused' : 'running again'} in WebManager`);
+      }
+    }
+    if (changed) { store.saveMonitors(); statusCache.clear(); }
+  },
 });
 if (!webmanager.enabled && (process.env.WEBMANAGER_STATUS_URLS || process.env.WEBMANAGER_STATUS_TOKEN)) {
   console.warn('[webmanager] Set both WEBMANAGER_STATUS_URLS and WEBMANAGER_STATUS_TOKEN to show WebManager\'s status feed (one of them is missing, so it stays off).');
@@ -689,6 +706,7 @@ async function handleApi(req, res, url) {
       const { monitor, errors } = validateMonitor(body, current);
       if (errors.length) return send(res, 400, { error: errors.join('. ') });
       monitor.updatedAt = Date.now();
+      if ('paused' in body) delete monitor.pausedBy;   // paused or unpaused by hand: WebManager no longer unpauses it
       const targetChanged = monitor.type !== current.type || monitor.target !== current.target || monitor.port !== current.port;
       const pausedNow = monitor.paused && !current.paused;
       store.monitors[at] = monitor;
