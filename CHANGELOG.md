@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.22.1](https://github.com/coolguy1333/homelab-status/compare/v2.22.0...v2.22.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* monitors reach hostnames that only have an HTTPS DNS record ([f7bbe21](https://github.com/coolguy1333/homelab-status/commit/f7bbe210d813f15c532b3f887771dc6129df6ab0))
+* monitors reach hostnames that only have an HTTPS DNS record ([a8ab69f](https://github.com/coolguy1333/homelab-status/commit/a8ab69f8dd4d8915a932c5a598635177be285241))
+
 ## [2.22.0](https://github.com/coolguy1333/homelab-status/compare/v2.21.0...v2.22.0) (2026-11-29)
 
 
