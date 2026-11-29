@@ -79,6 +79,15 @@
       "name": "PEER_TOKEN",
       "description": "Shared secret used between federated servers (same value on every server in the group). Required for monitor sync: with it, monitors added, edited or deleted on any server are synced to the others.",
       "secret": true
+    },
+    {
+      "name": "WEBMANAGER_STATUS_URLS",
+      "description": "Comma-separated base URLs of your WebManager servers. With WEBMANAGER_STATUS_TOKEN, shows a read-only WebManager page (signed-in users only)."
+    },
+    {
+      "name": "WEBMANAGER_STATUS_TOKEN",
+      "description": "The WEBMANAGER_STATUS_TOKEN set on those WebManager servers. Only sent to them; never saved or shown.",
+      "secret": true
     }
   ]
 }
