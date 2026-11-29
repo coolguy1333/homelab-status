@@ -251,6 +251,10 @@ matches a monitor uses that monitor's up/down and uptime; and when an agent alre
 service down, there is no second "not answering" item or alert. New monitors still come only from the agents'
 discovery. Sites no monitor checks get a **No public monitor** badge.
 
+Paused sites: when a site is paused (stopped) in WebManager, the monitors that check its hostnames are paused too
+(marked `pausedBy: "webmanager"`), and unpaused when the site runs again. Only changes count (seen in the primary's
+answer), so a monitor you unpause by hand isn't paused again, and a monitor you paused yourself is never unpaused.
+
 Alerts: `wm_unreachable` after 2 minutes of failed polls and `wm_recovered` (with `downForMs`) when it answers again.
 The answers are kept in `webmanager.json` (without the token).
 
