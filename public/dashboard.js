@@ -69,7 +69,7 @@ function selectingIn(el) {
 }
 
 const Dash = (() => {
-  const VIEWS = ['overview', 'containers', 'updates', 'backups', 'uptime', 'ask', 'activity', 'logs', 'servers'];
+  const VIEWS = ['overview', 'containers', 'updates', 'backups', 'uptime', 'webmanager', 'ask', 'activity', 'logs', 'servers'];
   const st = {
     data: null, error: null, loading: false,
     open: new Set(), expanded: new Set(), sel: new Map(),
@@ -79,6 +79,7 @@ const Dash = (() => {
     logf: { agent: '', level: '', q: '' }, logLines: {}, logsAt: 0, logsLoading: false, logErr: null,
     evLines: {}, evAt: 0, evLoading: false, actLimit: 300,
     servers: null, serversAt: 0,         // GET api/servers: the two status servers (um-ha)
+    wm: null,                            // GET api/webmanager: WebManager's status feed ({ enabled: false } when not set up)
     filters: { host: '', status: '', q: '', level: '', ahost: '', upd: '' },
   };
 
@@ -86,8 +87,13 @@ const Dash = (() => {
   async function load(d) {
     if (!d || !d.authed || !d.infra || d.locked) { st.data = null; return; }
     const srv = loadServers();
+    const wm = loadWm();
     try { st.data = await api('api/infra'); st.error = null; } catch (err) { st.error = err.message; }
     await srv;
+    await wm;
+  }
+  async function loadWm() {
+    try { st.wm = await api('api/webmanager'); } catch { /* keep the last answer */ }
   }
   async function loadServers() {
     let next;
@@ -123,6 +129,76 @@ const Dash = (() => {
     const age = backupAge(c);
     return age < 26 * HOUR ? 'ok' : age < 72 * HOUR ? 'old' : 'stale';
   };
+
+  // ------------------------------------------------------------ WebManager attention (status feed)
+  // Mirrors webmanagerIssues() / webmanagerAttention() in lib/overview.js: change both together.
+  // At most one item per server and one per site; a site with a matching monitor gets nothing for being down,
+  // and a server whose container an agent already reports down gets no "unreachable" item.
+  const WM_FAILOVER = ['promoted', 'primary_down', 'two_primaries'];
+  const agoFrom = (t, ref) => `${duration(Math.max(0, ref - t) / 1000).split(' ').slice(0, 2).join(' ')} ago`;
+  function wmFailoverText(fo) {
+    if (fo.kind === 'promoted') return `was promoted to primary${fo.from ? ` (failover from ${fo.from})` : ''}`;
+    if (fo.kind === 'primary_down') { const who = fo.primary || fo.other_name; return `reports the primary${who ? ` ${who}` : ''} is down`; }
+    return `two servers say they are primary${fo.other_name ? ` (also ${fo.other_name})` : ''}`;
+  }
+  function wmIssues(wm, now = Date.now()) {
+    const out = [];
+    if (!wm || !wm.enabled) return out;
+    const add = (level, scope, label, rule, text) => out.push({ level, key: `${scope}|${rule}`, scope, rule, label, text });
+    const failovers = new Set();
+    let primaries = 0;
+    for (const s of wm.servers || []) {
+      const scope = `server:${s.url}`;
+      const label = `WebManager ${s.name}`;
+      if (!s.reachable) {
+        if (s.fails >= 2 && !(s.agentDown || []).length) add('error', scope, label, 'unreachable', `status feed not answering${s.error ? ` (${s.error})` : ''}`);
+        continue;
+      }
+      const d = s.data || {};
+      const sv = d.server || {};
+      if (sv.update && sv.update.state === 'error') add('warn', scope, label, 'update', `update failed${sv.update.message ? `: ${sv.update.message}` : ''}`);
+      const fo = d.failover;
+      if (fo && WM_FAILOVER.includes(fo.kind) && !failovers.has(fo.kind)) { failovers.add(fo.kind); add('error', scope, label, 'failover', wmFailoverText(fo)); }
+      if (sv.role === 'primary' && ++primaries === 2 && !failovers.has('two_primaries')) { failovers.add('two_primaries'); add('error', scope, label, 'failover', 'two servers say they are primary'); }
+      if (d.replication) {
+        const ref = d.generated_at || s.checkedAt || now;
+        const last = d.replication.database && d.replication.database.last_sync_at;
+        if (!last || ref - last > 10 * 60e3) add('warn', scope, label, 'replica-sync', last ? `replica last synced ${agoFrom(last, ref)}` : 'replica has not synced yet');
+      }
+      if (sv.disk_percent != null && sv.disk_percent > 90) add('warn', scope, label, 'disk', `disk is ${Math.round(sv.disk_percent)}% full`);
+      const failed = ((d.health && d.health.checks) || []).filter(c => c.status === 'fail');
+      if (failed.length) add('warn', scope, label, 'health', `${failed.length} failed health check${failed.length > 1 ? 's' : ''}: ${failed.slice(0, 3).map(c => c.title || c.id).join(', ')}`);
+      const newest = d.backups && d.backups.newest_created_at;
+      if (newest && now - newest > 26 * HOUR) add('warn', scope, label, 'backup', `newest backup ${agoFrom(newest, now)}`);
+    }
+    for (const site of wm.sites || []) {
+      const scope = `site:${site.id}`;
+      const label = `WebManager site ${site.name}`;
+      const app = site.app;
+      if (!site.monitor && site.answering === false && site.status !== 'stopped') add('error', scope, label, 'down', `not answering${site.down_since ? ` since ${agoFrom(site.down_since, now).replace(' ago', '')}` : ''}`);
+      const rose = site.restartsRoseAt && now - site.restartsRoseAt < HOUR;
+      if (site.status === 'error' || (app && app.container_status === 'restarting') || rose) {
+        add('error', scope, label, 'app', site.status === 'error' ? `status error${site.last_error ? `: ${site.last_error}` : ''}`
+          : app.container_status === 'restarting' ? 'app is restarting' : `app restarted (${app.restarts} restart${app.restarts === 1 ? '' : 's'})`);
+      }
+      if (app && app.memory_pct != null && app.memory_pct > 90) add('warn', scope, label, 'memory', `app memory at ${Math.round(app.memory_pct)}% of its limit`);
+      const src = site.source;
+      if (src && src.update_state === 'failed') add('warn', scope, label, 'source-failed', `source update failed${src.update_error ? `: ${src.update_error}` : ''}`);
+      else if (src && src.pending_commit && src.pending_commit !== src.current_commit) add('info', scope, label, 'source-pending', `source update waiting (${String(src.pending_commit).slice(0, 7)})`);
+    }
+    return out;
+  }
+  function wmAttention(wm, now = Date.now()) {
+    const order = { error: 0, warn: 1, info: 2 };
+    const by = new Map();
+    for (const i of wmIssues(wm, now)) {
+      const g = by.get(i.scope) || { level: i.level, label: i.label, parts: [] };
+      if (order[i.level] < order[g.level]) g.level = i.level;
+      g.parts.push(i.text);
+      by.set(i.scope, g);
+    }
+    return [...by.values()].map(g => ({ level: g.level, area: 'webmanager', text: `${g.label}: ${g.parts.join('; ')}` }));
+  }
 
   // ------------------------------------------------------------ attention items
   function attention(d) {
@@ -175,6 +251,7 @@ const Dash = (() => {
     if (mDown.length) push('err', `${mDown.length} public site${mDown.length > 1 ? 's' : ''} down: ${mDown.slice(0, 3).map(m => m.name).join(', ')}${mDown.length > 3 ? '…' : ''}`, 'uptime');
     const sDown = services().filter(s => s.status === 'down' && !s.stale);
     if (sDown.length) push('err', `${sDown.length} internal service${sDown.length > 1 ? 's' : ''} down: ${sDown.slice(0, 3).map(s => `${s.container}${s.port ? `:${s.port}` : ' (no ping)'}`).join(', ')}`, 'uptime');
+    for (const it of wmAttention(st.wm)) push(it.level === 'error' ? 'err' : it.level, it.text, 'webmanager');
     const order = { err: 0, warn: 1, info: 2 };
     return items.sort((x, y) => order[x.level] - order[y.level]);
   }
@@ -609,6 +686,122 @@ const Dash = (() => {
           ${behind && peer.reachable ? `<button class="btn small primary" data-srv-act="install" data-target="both" data-commit="${esc(latest)}" data-name="both servers">⇩ Update both to ${short(latest)}</button>` : ''}</div>
       </div>
       <div class="hosts">${serverCard(me, { me: true, sv, own: me })}${serverCard(peer, { me: false, sv, own: me })}</div>`;
+  }
+
+  // ------------------------------------------------------------ WebManager (read-only status feed)
+  const wmOn = () => Boolean(st.wm && st.wm.enabled);
+  const pmeter = (p, title = '') => {
+    if (p == null) return '<span class="muted">—</span>';
+    const v = Math.max(0, Math.min(100, p));
+    const cls = v >= 90 ? 'bad' : v >= 75 ? 'warn' : '';
+    return `<span class="mtr" title="${esc(title || `${v.toFixed(0)}%`)}"><span class="meter ${cls}"><span style="width:${v.toFixed(1)}%"></span></span><span class="meter-txt">${v.toFixed(0)}%</span></span>`;
+  };
+  function wmUpdateLine(u) {
+    if (!u || !u.state) return '<span class="muted">update state unknown</span>';
+    if (['testing', 'backing_up', 'installing'].includes(u.state)) return `<span class="pill warn"><span class="spin"></span> ${esc(u.state.replace('_', ' '))}</span> <span class="muted">${esc(u.message || '')}</span>`;
+    if (u.state === 'error') return `<span class="pill bad">update failed</span> <span class="muted">${esc(u.message || '')}</span>`;
+    if (u.state === 'available') return `<span class="pill warn">update available</span> <span class="muted">${esc(u.message || '')}</span>`;
+    return `<span class="pill">${esc(u.state.replace('_', ' '))}</span>${u.message ? ` <span class="muted">${esc(u.message)}</span>` : ''}`;
+  }
+  function wmSyncLine(rep, ref) {
+    if (!rep) return '';
+    const one = (label, x) => (x ? `${label} ${x.last_sync_at ? `<b>${esc(agoFrom(x.last_sync_at, ref))}</b>` : '<span class="pct-warn">not yet</span>'}${x.last_error ? ` <span class="pct-bad">${esc(x.last_error)}</span>` : ''}` : '');
+    return `<div>Replica last sync: ${[one('database', rep.database), one('files', rep.data)].filter(Boolean).join(' · ')}</div>`;
+  }
+  function wmAgentDown(list) {
+    return (list || []).map(x => `<p class="pct-bad">Agent ${esc(x.agent)} reports ${esc(x.container || '')}${x.port ? `:${x.port}` : ' (ping)'} down${x.since ? ` since ${esc(ago(x.since).replace(' ago', ''))}` : ''}</p>`).join('');
+  }
+  function wmServerCard(x) {
+    const d = x.data;
+    const sv = (d && d.server) || {};
+    const reach = x.reachable;
+    const ref = (d && d.generated_at) || x.checkedAt || Date.now();
+    const g = x.fromGroup;
+    return `<div class="card host srv">
+      <div class="host-head">${dot(reach ? 'up' : 'down')}<div>
+        <h3>${esc(x.name)} <span class="muted">${esc(x.url)}</span></h3>
+        <div class="muted">${sv.role ? `${esc(sv.role)}${sv.replica_number ? ` ${sv.replica_number}` : ''}` : 'role unknown'}${x.sitesShown ? ' · sites below come from this server' : ''}</div></div>
+        ${reach ? (sv.role === 'primary' ? '<span class="pill">primary</span>' : sv.role ? `<span class="pill">${esc(sv.role)}</span>` : '') : '<span class="pill bad">unreachable</span>'}</div>
+      ${reach ? `<div class="srv-lines">
+          <div>${sv.role === 'primary' && sv.promoted_at ? `Promoted ${esc(ago(sv.promoted_at))} · ` : ''}Version <b>${esc(sv.version || '?')}</b> <span class="muted">${short(sv.commit)}</span></div>
+          <div>${wmUpdateLine(sv.update)}</div>
+          ${wmSyncLine(d.replication, ref)}
+          ${d.failover && d.failover.kind ? `<div><span class="pill bad">failover</span> ${esc(wmFailoverText(d.failover))}${d.failover.error ? ` <span class="muted">${esc(d.failover.error)}</span>` : ''}</div>` : ''}
+        </div>
+        <div class="host-meters">
+          <div class="kv"><span>CPU</span>${pmeter(sv.cpu_percent)}</div>
+          <div class="kv"><span>Memory</span>${pmeter(sv.memory_percent)}</div>
+          <div class="kv"><span>Disk</span>${pmeter(sv.disk_percent, sv.disk_free_mb != null ? `${bytes(sv.disk_free_mb * 1048576)} free` : '')}</div>
+        </div>
+        <div class="meta">
+          <span>Checked <b>${esc(ago(x.checkedAt))}</b></span>
+          ${sv.update && sv.update.checked_at ? `<span>Updates checked <b>${esc(ago(sv.update.checked_at))}</b></span>` : ''}
+          ${sv.update && sv.update.auto_install != null ? `<span>Auto-install <b>${sv.update.auto_install ? 'on' : 'off'}</b></span>` : ''}
+          ${d.hosting && d.hosting.apps_enabled ? `<span>Apps <b>${d.hosting.apps_ready ? 'ready' : 'not ready'}</b></span>` : ''}
+          <span>Sites <b>${d.siteCount}</b></span>
+        </div>` :
+        `<p class="pct-bad">${esc(x.error || 'Not answering')}${x.lastOkAt ? ` · last seen ${esc(ago(x.lastOkAt))}` : ' · never reached'}${x.fails ? ` · ${x.fails} failed poll${x.fails > 1 ? 's' : ''}` : ''}</p>
+        ${g ? `<p class="muted">Seen by ${esc(g.by)}: ${g.reachable ? 'reachable' : 'not reachable'}${g.role ? ` · ${esc(g.role)}` : ''}${g.version ? ` · version ${esc(g.version)}` : ''}${g.last_seen ? ` · last seen ${esc(g.last_seen)}` : ''}${g.update_state ? ` · update ${esc(g.update_state)}` : ''}</p>` : ''}`}
+      ${wmAgentDown(x.agentDown)}
+    </div>`;
+  }
+  function wmSiteRow(site) {
+    const m = site.monitor;
+    const up = m ? m.status : site.answering == null ? 'unknown' : site.answering ? 'up' : 'down';
+    const upt = m ? m.uptime30d : site.uptime_30d ? site.uptime_30d.percent : null;
+    const src = site.source;
+    const app = site.app;
+    const mem = app && app.memory;
+    const memTitle = mem ? `${mem.used || '?'} of ${app.app_memory_mb ? `${app.app_memory_mb} MB (limit)` : mem.limit || '?'}` : '';
+    const stCls = site.status === 'error' ? 'pct-bad' : ['ready', 'running'].includes(site.status) ? '' : 'pct-warn';
+    return `<tr>
+      <td>${dot(up === 'up' ? 'up' : up === 'down' ? 'down' : '')}</td>
+      <td class="wrap"><b>${esc(site.name)}</b>${m ? '' : ' <span class="badge nomon" title="No uptime monitor checks this site\'s hostnames">No public monitor</span>'}<span class="sub-host muted wm-hosts">${esc(site.hostnames.join(', ') || '—')}</span></td>
+      <td>${esc(site.kind || '—')}</td>
+      <td><span class="${stCls}">${esc(site.status || '—')}</span>${site.last_error ? ` <span class="muted" title="${esc(site.last_error)}">ⓘ</span>` : ''}</td>
+      <td><span class="${up === 'down' ? 'pct-bad' : up === 'up' ? 'pct-good' : 'muted'}">${esc(up)}</span> <span class="muted">${m ? 'monitor' : 'WebManager'}</span></td>
+      <td class="num">${pct(upt)}</td>
+      <td>${src ? `<span class="${src.update_state === 'failed' ? 'pct-bad' : src.pending_commit && src.pending_commit !== src.current_commit ? 'pct-warn' : ''}">${esc(src.update_state || '—')}</span>${src.pending_commit && src.pending_commit !== src.current_commit ? ` <span class="muted">→ ${short(src.pending_commit)}</span>` : ''}${src.update_error ? ` <span class="muted" title="${esc(src.update_error)}">ⓘ</span>` : ''}` : '<span class="muted">—</span>'}</td>
+      <td class="num">${app && app.cpu_percent != null ? `${app.cpu_percent}%` : '<span class="muted">—</span>'}</td>
+      <td>${app ? pmeter(app.memory_pct, memTitle) : '<span class="muted">—</span>'}</td>
+      <td class="num">${app && app.restarts != null ? `<span class="${site.restartsRoseAt && Date.now() - site.restartsRoseAt < HOUR ? 'pct-bad' : ''}">${app.restarts}</span>` : '<span class="muted">—</span>'}${app && app.container_status && app.container_status !== 'running' ? ` <span class="pct-warn">${esc(app.container_status)}</span>` : ''}</td>
+    </tr>`;
+  }
+  function wmHealth(x) {
+    const d = x.data;
+    if (!d) return '';
+    const h = d.health;
+    const b = d.backups || {};
+    const checks = (h && h.checks) || [];
+    const bad = checks.filter(c => c.status === 'fail' || c.status === 'warn');
+    const old = b.newest_created_at && Date.now() - b.newest_created_at > 26 * HOUR;
+    const icon = c => (c.status === 'fail' ? dot('down') : c.status === 'warn' ? '<span class="pct-warn">▲</span>' : c.status === 'ok' ? dot('up') : '<span class="muted">i</span>');
+    const row = c => `<tr><td>${icon(c)}</td><td>${esc(c.title || c.id || '')}</td><td class="muted wrap">${esc(c.detail || '')}</td></tr>`;
+    return `<div class="card pad">
+      <div class="att-head"><h3>${esc(x.name)}</h3><span class="muted">${h && h.checked_at ? `health checked ${esc(ago(h.checked_at))}` : 'no health checks yet'}</span></div>
+      ${h ? `<p>${['fail', 'warn', 'info', 'ok'].map(k => `${h.counts && h.counts[k] != null ? h.counts[k] : checks.filter(c => c.status === k).length} ${k}`).join(' · ')}</p>` : ''}
+      ${bad.length ? `<table class="mini"><tbody>${bad.map(row).join('')}</tbody></table>` : checks.length ? '<p class="pct-good">All health checks pass.</p>' : ''}
+      ${checks.length ? details(`wmchecks:${x.url}`, `All ${checks.length} checks`, `<table class="mini"><tbody>${checks.map(row).join('')}</tbody></table>`) : ''}
+      <p>Backups: ${b.newest_created_at ? `newest <b class="${old ? 'pct-bad' : ''}">${esc(ago(b.newest_created_at))}</b>` : '<span class="muted">none yet</span>'}${b.count != null ? ` · ${b.count} kept` : ''}${b.last_failure ? ` · <span class="pct-bad">last failure ${b.last_failure.at ? esc(ago(b.last_failure.at)) : ''}: ${esc(b.last_failure.message || '')}</span>` : ''}</p>
+    </div>`;
+  }
+  function viewWebManager() {
+    const wm = st.wm;
+    const head = pageHead('WebManager', 'Read only, from each WebManager server\'s status feed, checked every 20 seconds. Sites come from the primary; up/down and uptime come from the site\'s public monitor when one matches. Nothing here changes WebManager.');
+    if (!wm) return `${head}<div class="card empty loading"><span class="spin"></span><p class="muted">Loading…</p></div>`;
+    if (!wm.enabled) return `${head}${empty('Not set up: set WEBMANAGER_STATUS_URLS and WEBMANAGER_STATUS_TOKEN on this server (see docs/CONFIGURATION.md).')}`;
+    const att = wmAttention(wm);
+    const sites = [...(wm.sites || [])].sort((a, b) => a.name.localeCompare(b.name));
+    const from = wm.sitesFrom;
+    return `${head}
+      ${att.length ? `<div class="stack">${att.map(i => `<div class="card pad att-line ${i.level === 'error' ? 'err' : i.level}">${esc(i.text)}</div>`).join('')}</div>` : ''}
+      <div class="hosts">${wm.servers.map(wmServerCard).join('')}</div>
+      <div class="section-head"><h3>Sites and apps <span class="muted">· ${sites.length} · ${from ? `from ${esc(from.server)}${from.reachable ? '' : `, last answer ${esc(ago(from.checkedAt))}`}` : 'no answer yet'}</span></h3></div>
+      <div class="card table-card"><div class="table-wrap"><table class="ctable ct-wm">
+        <thead><tr><th></th><th>Site</th><th>Kind</th><th>Status</th><th>Up</th><th>30 days</th><th>Source update</th><th>App CPU</th><th>App memory</th><th>Restarts</th></tr></thead>
+        <tbody>${sites.map(wmSiteRow).join('') || '<tr><td colspan="10" class="muted">No sites.</td></tr>'}</tbody></table></div></div>
+      <div class="section-head"><h3>Health checks and backups</h3></div>
+      <div class="hosts">${wm.servers.map(wmHealth).join('') || empty('No answers yet.')}</div>`;
   }
 
   // ------------------------------------------------------------ Containers
@@ -1407,6 +1600,8 @@ const Dash = (() => {
     set('updates', agents().reduce((n, a) => n + ((a.report && a.report.pending) || []).filter(p => !a.decisions[p.id]).length, 0), 'warn');
     set('backups', att.filter(i => i.view === 'backups').length, 'warn');
     set('uptime', ((d.monitors || []).filter(m => m.status === 'down').length) + services().filter(s => s.status === 'down' && !s.stale).length + coreServers().filter(c => c.status === 'down' || c.status === 'degraded').length, 'bad');
+    const wa = wmAttention(st.wm);
+    set('webmanager', wa.filter(i => i.level !== 'info').length, wa.some(i => i.level === 'error') ? 'bad' : 'warn');
     const sp = serverProblems();
     set('servers', sp.filter(i => i.level !== 'info').length, sp.some(i => i.level === 'err') ? 'bad' : 'warn');
     const unread = unreadCount();
@@ -1423,6 +1618,8 @@ const Dash = (() => {
     const on = enabled(d);
     const view = currentView(d);
     $('#sidenav').hidden = !on;
+    const wmLink = $('#sidenav a[data-view="webmanager"]');
+    if (wmLink) wmLink.hidden = !wmOn();
     document.body.classList.toggle('with-nav', on);
     if (d && d.locked) { $$('.view').forEach(v => { v.hidden = true; }); return; }
     $$('.view').forEach(v => { v.hidden = v.dataset.view !== view; });
@@ -1437,7 +1634,7 @@ const Dash = (() => {
     badges(d);
     const target = view === 'uptime' ? $('#v-services') : $(`#v-${view}`);
     if (selectingIn(target)) return;
-    const fn = { overview: viewOverview, containers: viewContainers, updates: viewUpdates, backups: viewBackups, ask: viewAsk, activity: viewActivity, uptime: viewServices, logs: viewLogs, servers: viewServers }[view];
+    const fn = { overview: viewOverview, containers: viewContainers, updates: viewUpdates, backups: viewBackups, ask: viewAsk, activity: viewActivity, uptime: viewServices, logs: viewLogs, servers: viewServers, webmanager: viewWebManager }[view];
     // Log boxes stay scrolled to the newest line unless you scrolled up to read.
     const boxes = new Map($$('.logbox', target).map(b => [b.dataset.logbox, b.scrollHeight - b.scrollTop - b.clientHeight < 30]));
     // Chat: stay pinned to the newest message unless you scrolled up to read.

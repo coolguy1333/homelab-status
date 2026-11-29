@@ -799,3 +799,8 @@ a.head-status:hover { filter: brightness(.95); }
 .att-line.err { border-left-color: var(--down); }
 .att-line.warn { border-left-color: var(--pending); }
 .sched .cd-actions + .meta { margin-top: 10px; }
+
+/* WebManager page */
+.badge.nomon { background: var(--pending-soft); color: var(--pending); margin-left: 4px; margin-right: 0; text-transform: none; letter-spacing: 0; }
+.ct-wm .wm-hosts { display: block; font-size: 12px; white-space: normal; }
+.ct-wm td .mtr { width: 90px; }
