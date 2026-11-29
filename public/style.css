@@ -804,3 +804,8 @@ a.head-status:hover { filter: brightness(.95); }
 .badge.nomon { background: var(--pending-soft); color: var(--pending); margin-left: 4px; margin-right: 0; text-transform: none; letter-spacing: 0; }
 .ct-wm .wm-hosts { display: block; font-size: 12px; white-space: normal; }
 .ct-wm td .mtr { width: 90px; }
+
+/* AUTH_MODE=password sign-in */
+.pw-login { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin: 12px 0; }
+.pw-login input { min-width: 220px; }
+.pw-login .form-error { flex-basis: 100%; margin: 0; }
