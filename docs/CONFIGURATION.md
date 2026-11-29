@@ -65,6 +65,11 @@ shows one line saying why. `/api/status` answers `canControl: true|false` for th
 
 Requests the URL and checks the response.
 
+Hostnames with only an HTTPS DNS record and no A/AAAA record (how WebManager's domains on Cloudflare are set up) are
+reached the way a browser does: when the normal lookup finds no address, the record's address hints (or its target
+name) are used, asked from the server's own DNS resolvers. TLS is still checked against the real hostname. TCP monitors
+do the same.
+
 - **Up** when the final status code (after redirects) is in *Accepted status codes* and, if set, the *keyword* check passes.
 - Reports response time (whole request including redirects), HTTP status and, for HTTPS, **days until the TLS certificate expires** (highlighted under 30 and 14 days).
 - If you type a URL without `http://` or `https://`, `https://` is added.
