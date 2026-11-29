@@ -35,7 +35,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.17.0"
+VERSION = "1.17.1"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -2654,7 +2654,11 @@ def cmd_ctaction(tid):
             n = check_host_updates()
             out = f"{n} host package update(s) available." if n else "The host is up to date."
         elif typ in ("pbs-update-all", "pbs-update-security"):
-            out = pbs_install("security" if typ == "pbs-update-security" else "full", by or "the dashboard")
+            # Same lock as the nightly run (which may be installing the backup server's security updates):
+            # wait for it, then install whatever is left, instead of failing on apt's own lock.
+            with open(UPDATE_LOCK, "w") as lf:
+                fcntl.flock(lf, fcntl.LOCK_EX)
+                out = pbs_install("security" if typ == "pbs-update-security" else "full", by or "the dashboard")
             ok = "failed" not in out and not out.startswith("Held")
         elif typ == "check-pbs-updates":
             if not pbs_owner():

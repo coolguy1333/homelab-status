@@ -3,8 +3,12 @@
 Run: python3 -m unittest discover -s test/agent   (standard library only, no network or SSH)
 """
 import contextlib
+import fcntl
 import importlib.util
 import os
+import shutil
+import tempfile
+import threading
 import types
 import unittest
 
@@ -92,6 +96,46 @@ class PbsInstallTest(unittest.TestCase):
         self.assertEqual(st["policy"]["pbs"], "security")
         hl.handle_replies([{"policy": {"securityOnly": True, "pbs": "nonsense", "at": 6, "by": "owner"}}])
         self.assertEqual(st["policy"]["pbs"], "ask")
+
+
+class PbsActionLockTest(unittest.TestCase):
+    """The dashboard's backup server buttons take UPDATE_LOCK like the nightly run, so a click waits for it."""
+
+    def setup(self, typ):
+        hl, st, _ = load()
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        hl.UPDATE_LOCK = os.path.join(tmp, ".update.lock")
+        hl.sync_now = hl.cmd_report = lambda *a, **k: None
+        st["tasks"] = {"t1": {"action": {"type": typ}, "by": "owner", "text": typ}}
+        return hl, st
+
+    def test_takes_the_lock_before_installing(self):
+        for typ, mode in (("pbs-update-all", "full"), ("pbs-update-security", "security")):
+            hl, st = self.setup(typ)
+            order = []
+            real_flock = hl.fcntl.flock
+            hl.fcntl = types.SimpleNamespace(LOCK_EX=fcntl.LOCK_EX, LOCK_NB=fcntl.LOCK_NB, LOCK_UN=fcntl.LOCK_UN,
+                                             flock=lambda f, op: (order.append(("flock", op)), real_flock(f, op))[1])
+            hl.pbs_install = lambda m, by: (order.append(("install", m)), "1 update(s) installed")[1]
+            hl.cmd_ctaction("t1")
+            self.assertEqual(order[0], ("flock", fcntl.LOCK_EX), "blocking lock, not LOCK_NB")
+            self.assertEqual(order[1], ("install", mode))
+            self.assertEqual(st["tasks"]["t1"]["status"], "done")
+
+    def test_waits_for_the_nightly_run_then_installs(self):
+        hl, st = self.setup("pbs-update-security")
+        installed = threading.Event()
+        hl.pbs_install = lambda m, by: (installed.set(), "No security update(s) for the backup server.")[1]
+        with open(hl.UPDATE_LOCK, "w") as nightly:      # the nightly run holds the lock
+            fcntl.flock(nightly, fcntl.LOCK_EX)
+            th = threading.Thread(target=hl.cmd_ctaction, args=("t1",))
+            th.start()
+            self.assertFalse(installed.wait(0.3), "must not install while the nightly run holds the lock")
+            fcntl.flock(nightly, fcntl.LOCK_UN)
+        th.join(5)
+        self.assertTrue(installed.is_set())
+        self.assertEqual(st["tasks"]["t1"]["status"], "done")
 
 
 if __name__ == "__main__":
