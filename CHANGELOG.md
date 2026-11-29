@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.21.0](https://github.com/coolguy1333/homelab-status/compare/v2.20.0...v2.21.0) (2026-11-29)
+
+
+### Features
+
+* pause a site's monitors while it is paused in WebManager ([6f8733b](https://github.com/coolguy1333/homelab-status/commit/6f8733b45a403d74d1f10dd4665918a7eda2782c))
+* pause a site's monitors while it is paused in WebManager ([1df4ef7](https://github.com/coolguy1333/homelab-status/commit/1df4ef7a6c38840bac15892ebd3125c68376ae5a))
+
 ## [2.20.0](https://github.com/coolguy1333/homelab-status/compare/v2.19.2...v2.20.0) (2026-11-29)
 
 
