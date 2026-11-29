@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.19.2](https://github.com/coolguy1333/homelab-status/compare/v2.19.1...v2.19.2) (2026-11-29)
+
+
+### Bug Fixes
+
+* approved backup server updates wait for the update lock ([003242e](https://github.com/coolguy1333/homelab-status/commit/003242e7cf105983d13ddcbcad6f978da366fc0d))
+* approved backup server updates wait for the update lock ([79144cb](https://github.com/coolguy1333/homelab-status/commit/79144cb1c6765d7acbceebab7d56f567a6463da5))
+
 ## [2.19.1](https://github.com/coolguy1333/homelab-status/compare/v2.19.0...v2.19.1) (2026-11-29)
 
 
