@@ -21,7 +21,9 @@ sites are checked), and looks for new services, tunnel hostnames and WebManager 
 scripts: Claude only runs when you ask it something in a chat. Each night it snapshots, risk-checks (built-in rules), updates, and health-checks every container, and rolls back if
 something broke. Only one host updates at a time, and each half of an HA pair is updated only while the other half is
 healthy, so a site with a replica never goes fully down for updates. Security updates always go in. Risky updates and anything touching the host wait for **Approve**.
-Infrastructure pages require a Cloudflare Access sign-in ([docs/CLOUDFLARE_ACCESS.md](docs/CLOUDFLARE_ACCESS.md)).
+Infrastructure pages require a Cloudflare Access sign-in ([docs/CLOUDFLARE_ACCESS.md](docs/CLOUDFLARE_ACCESS.md)), or the admin
+password with `AUTH_MODE=password`. Setting it up for your own homelab (one host or two, with or without a backup server
+and HA pairs): [docs/BRING_YOUR_OWN.md](docs/BRING_YOUR_OWN.md).
 
 ## Where it runs
 
