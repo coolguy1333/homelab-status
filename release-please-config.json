@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "3c0915ba12a40bb524aee74f246c0258e5fc513b",
+  "include-component-in-tag": false,
+  "include-v-in-tag": true,
+  "packages": {
+    ".": {
+      "release-type": "node",
+      "package-name": "homelab-status",
+      "changelog-path": "CHANGELOG.md"
+    }
+  }
+}
