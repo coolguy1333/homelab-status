@@ -262,6 +262,13 @@ Paused sites: when a site is paused (stopped) in WebManager, the monitors that c
 (marked `pausedBy: "webmanager"`), and unpaused when the site runs again. Only changes count (seen in the primary's
 answer), so a monitor you unpause by hand isn't paused again, and a monitor you paused yourself is never unpaused.
 
+Deleted sites and apps: when a site or app disappears from the primary's answer (two polls in a row), the monitors
+that check its hostnames are deleted, also on the peer server. Hostnames another site still serves are left alone, so
+moving a domain to a new site keeps its monitor. The deleted hostnames are dismissed, so the agents' tunnel discovery
+doesn't add them back, and remembered in `webmanagerDismissed`: deploy a site on one of them again and it is
+un-dismissed, so discovery adds its monitor again. As a guard against a bad answer, an empty site list, or more than
+half of the sites (and more than 3) gone at once, deletes nothing; the log says so.
+
 Alerts: `wm_unreachable` after 2 minutes of failed polls and `wm_recovered` (with `downForMs`) when it answers again.
 The answers are kept in `webmanager.json` (without the token).
 
@@ -273,7 +280,7 @@ The answers are kept in `webmanager.json` (without the token).
 | `settings.json` | dashboard settings, webhooks | on change |
 | `history.json` | check results and events | every 30 s and on shutdown |
 | `self.json` | heartbeat, outages, server events | every 15 s |
-| `webmanager.json` | last WebManager status feed answer per server (no token) | every poll |
+| `webmanager.json` | last WebManager status feed answer per server (no token), and each site's last status and hostnames | every poll |
 | `oauth.json` | Claude connector: registered clients, grants, SHA-256 hashes of codes and tokens | on connect, refresh, revoke |
 | `admin-password.txt` | generated API token | first start |
 
