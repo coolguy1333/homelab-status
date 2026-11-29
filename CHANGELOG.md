@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.20.0](https://github.com/coolguy1333/homelab-status/compare/v2.19.2...v2.20.0) (2026-11-29)
+
+
+### Features
+
+* read-only WebManager page from its status feed ([6deaa26](https://github.com/coolguy1333/homelab-status/commit/6deaa26bddbcf50692d3e39eb951fd27263fe404))
+* read-only WebManager page from its status feed ([1f8af8a](https://github.com/coolguy1333/homelab-status/commit/1f8af8a72dd4f1d49b78c92d45f63255b1e018e1))
+
 ## [2.19.2](https://github.com/coolguy1333/homelab-status/compare/v2.19.1...v2.19.2) (2026-11-29)
 
 
