@@ -493,3 +493,82 @@ test('/api/webmanager is for signed-in users only; signed-out and peer endpoints
   assert.ok(!log.includes(TOKEN));
   assert.match(log, /Status feed: polling 1 server\(s\) every 20 s/);
 });
+
+// ------------------------------------------------------------ paused sites pause their monitors
+test('a site paused ("stopped") in WebManager is reported once per change, from the primary only, also after a restart', async () => {
+  const A = 'http://10.0.0.12:8000', B = 'http://10.0.0.13:8000';
+  const dir = fx.tmpDir('hs-wm-');
+  const changes = [];
+  const mk = answers => {
+    const w = makeFeed({ urls: [A, B], dir, answers });
+    w.f.onPausedChange = list => changes.push(...list.map(c => `${c.site.id}:${c.paused ? 'pause' : 'unpause'}`));
+    return w;
+  };
+  const sites = st1 => [site(1, 'Blog', 'blog.example.com', { status: st1 }), site(2, 'Shop', 'shop.example.com')];
+  const w = mk({ [A]: feed({ sites: sites('stopped') }), [B]: feed({ host: 'wm2', role: 'replica', sites: sites('running') }) });
+  await w.pollAll();
+  assert.deepEqual(changes, ['1:pause', '2:unpause'], 'first look; the replica\'s copy is ignored');
+  await w.pollAll();
+  assert.deepEqual(changes.length, 2, 'no change, nothing reported');
+  w.answers[A] = feed({ sites: sites('running') });
+  await w.pollAll();
+  assert.deepEqual(changes.slice(2), ['1:unpause']);
+  // Restart: the last status per site comes from webmanager.json, so nothing is reported again.
+  const again = mk({ [A]: feed({ sites: sites('running') }), [B]: 'down' });
+  await again.pollAll();
+  assert.equal(changes.length, 3);
+  again.answers[A] = feed({ sites: sites('stopped') });
+  await again.pollAll();
+  assert.deepEqual(changes.slice(3), ['1:pause']);
+});
+
+test('the server pauses the matching monitors and unpauses only the ones it paused', async t => {
+  let blogStatus = 'stopped';
+  const wm = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(feed({ sites: [site(1, 'Blog', 'blog.example.com', { status: blogStatus }), site(2, 'Shop', 'shop.example.com', { status: 'stopped' })] })));
+  });
+  await new Promise(r => wm.listen(0, '127.0.0.1', r));
+  t.after(() => wm.close());
+  const dataDir = fx.tmpDir('hs-wm-pause-');
+  const mon = (id, name, target, extra = {}) => ({ id, name, type: 'http', target, port: null, interval: 20, timeout: 10, retries: 1, method: 'GET', acceptedStatus: '200-499', keyword: '', paused: false, createdAt: 1, updatedAt: 1, ...extra });
+  fs.writeFileSync(path.join(dataDir, 'monitors.json'), JSON.stringify([
+    mon('aaaaaaaaaaa1', 'Blog (blog.example.com)', 'https://blog.example.com/', { autoHost: 'blog.example.com' }),
+    mon('aaaaaaaaaaa2', 'Blog health', 'https://blog.example.com/health'),
+    mon('aaaaaaaaaaa3', 'Shop', 'https://shop.example.com/', { paused: true }),      // paused by hand
+    mon('aaaaaaaaaaa4', 'Other', 'https://other.example.com/'),
+  ]));
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dataDir, ADMIN_PASSWORD: 'api-token-wm-tests',
+      WEBMANAGER_STATUS_URLS: `http://127.0.0.1:${wm.address().port}`, WEBMANAGER_STATUS_TOKEN: TOKEN, WEBMANAGER_POLL_MS: '10000' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let log = '';
+  child.stdout.on('data', d => { log += d; });
+  child.stderr.on('data', d => { log += d; });
+  t.after(() => new Promise(r => { child.on('exit', r); child.kill('SIGTERM'); }));
+  const monitors = () => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: '/api/monitors', headers: { authorization: 'Bearer api-token-wm-tests' } }, res => {
+      let b = '';
+      res.on('data', c => { b += c; });
+      res.on('end', () => { try { resolve(Object.fromEntries(JSON.parse(b).map(m => [m.id, m.config]))); } catch (e) { reject(e); } });
+    }).on('error', reject);
+  });
+  const waitFor = async (ok, ms) => {
+    for (let i = 0; i < ms / 100; i++) { try { const m = await monitors(); if (ok(m)) return m; } catch { /* starting */ } await new Promise(r => setTimeout(r, 100)); }
+    throw new Error(`timed out\n${log}`);
+  };
+  let m = await waitFor(x => x.aaaaaaaaaaa1 && x.aaaaaaaaaaa1.paused, 8000);
+  assert.equal(m.aaaaaaaaaaa1.pausedBy, 'webmanager');
+  assert.equal(m.aaaaaaaaaaa2.paused, true, 'every monitor of that site');
+  assert.equal(m.aaaaaaaaaaa3.paused, true);
+  assert.equal(m.aaaaaaaaaaa3.pausedBy, undefined, 'already paused by hand: left alone');
+  assert.equal(m.aaaaaaaaaaa4.paused, false);
+  assert.match(log, /Paused monitor "Blog \(blog\.example\.com\)": site "Blog" is paused/);
+  blogStatus = 'running';
+  m = await waitFor(x => !x.aaaaaaaaaaa1.paused, 15000);
+  assert.equal(m.aaaaaaaaaaa1.pausedBy, undefined);
+  assert.equal(m.aaaaaaaaaaa2.paused, false);
+  assert.equal(m.aaaaaaaaaaa3.paused, true, 'paused by hand stays paused');
+});
