@@ -36,6 +36,9 @@ Set them in your shell, in Docker/Compose, in `/etc/uptime-monitor.env` (systemd
 | `ALLOW_EMBED` | `false` | Allow embedding the dashboard in an iframe (removes `X-Frame-Options: DENY`). |
 | `PEERS` | | Comma-separated base URLs of other Uptime Monitor instances to federate with. See [Peer servers](#peer-servers-multi-server--federation). |
 | `PEER_TOKEN` | | Shared secret sent as `Authorization: Bearer <PEER_TOKEN>` between peers. Recommended whenever `PEERS` is set; use the same value on every server in the group. |
+| `WEBMANAGER_STATUS_URLS` | | Comma-separated base URLs of your WebManager servers (e.g. `https://webmanager.example.com,https://webmanager2.example.com`). With `WEBMANAGER_STATUS_TOKEN`, shows the read-only [WebManager page](#webmanager-status-feed). |
+| `WEBMANAGER_STATUS_TOKEN` | | The `WEBMANAGER_STATUS_TOKEN` set on those WebManager servers (secret). Only ever sent to them; never saved, logged or shown. |
+| `WEBMANAGER_POLL_MS` | `20000` | How often each WebManager server is asked, in ms (at least 10000). |
 
 **Changing the API token:** set `ADMIN_PASSWORD` and restart, or edit `admin-password.txt` and restart.
 
@@ -188,6 +191,7 @@ In **Settings** (admin only):
 - **Site title**
 - **Public dashboard** — when off, visitors must log in to see anything. `/api/health` always stays public.
 - **Show URLs / IP addresses to public visitors** — off by default, so a public status page doesn't reveal your internal IPs. Logged-in admins always see them.
+- **Alert on WebManager problems** (`webmanagerAlerts`, off by default; shown when the WebManager feed is set up) — also alerts once per change on the WebManager page's errors (failover, apps failing or restarting, sites down that no monitor checks). "Not answering" alerts are sent either way.
 - **Export / Import monitors** — JSON file with your monitor definitions (not history). Import adds to the existing list.
 
 ## Claude connector (MCP)
@@ -203,13 +207,13 @@ installed (`npm ci --omit=dev`; um-update does it, it needs `npm` on the contain
 and **Bot Fight Mode** block Claude's connector: turn them off for the zone, or add IP Access rules allowing
 Anthropic's outbound ranges **160.79.104.0/21** and **153.61.208.0/20**.
 
-**What it can see** (14 tools, all `readOnlyHint`): `get_overview` (the Overview's needs-attention list and counts,
+**What it can see** (15 tools, all `readOnlyHint`): `get_overview` (the Overview's needs-attention list and counts,
 version, HA role), `list_monitors`, `get_monitor`, `list_agents`, `list_containers`, `list_approvals`,
 `list_update_runs`, `get_update_run`, `get_backups`, `list_events`, `get_agent_logs`, `get_claude_usage`,
-`list_services`, `get_ha_status`. Details in [API.md](API.md#claude-connector-mcp). There are no write tools: it
+`list_services`, `get_ha_status`, `get_webmanager`. Details in [API.md](API.md#claude-connector-mcp). There are no write tools: it
 can't approve, update, restart or ask the agents anything.
 
-**What it never sees:** agent tokens, `ADMIN_PASSWORD`, `PEER_TOKEN`, webhook URLs, sign-in or OAuth data, and the
+**What it never sees:** agent tokens, `ADMIN_PASSWORD`, `PEER_TOKEN`, `WEBMANAGER_STATUS_TOKEN`, webhook URLs, sign-in or OAuth data, and the
 content of your chats and tasks with the agents (usage rows of chat questions are labelled "chat message", and the
 agent log line that quotes a chat question is cut).
 
@@ -226,6 +230,30 @@ paging. Every tool call is logged as `[mcp] <tool> by <client> (<email>) <ms> ms
 connected again. Removing an email from `ADMIN_EMAILS` also cuts its connector off. Removing someone from the
 Access policy does **not** (the connector doesn't go through Access): revoke it here too.
 
+## WebManager status feed
+
+A read-only view of WebManager's status feed (`GET /status/v1`; see WebManager's README, "Status feed for monitors").
+Set both on **both** status containers (CT 214 and CT 215 here), in the env file the app reads. um-ha copies the data
+folder to the replica, but **not** the env file:
+
+```bash
+WEBMANAGER_STATUS_URLS=https://webmanager.example.com,https://webmanager2.example.com
+WEBMANAGER_STATUS_TOKEN=<the WEBMANAGER_STATUS_TOKEN from /etc/webmanager/webmanager.env>
+```
+
+Each server is asked every 20 s (WebManager rebuilds its answer at most every 15 s), with a 10 s timeout and a 1 MB
+limit. Only `"schema": 1` answers are read. The **WebManager** page (signed-in users only, never on the public page,
+`/api/peer-status` or the monitor sync) shows a card per server, one table of sites and apps, and the health checks and
+backups. Nothing is ever changed on WebManager.
+
+Nothing is counted twice: sites come from the primary only (both servers hold the same sites); a site whose hostname
+matches a monitor uses that monitor's up/down and uptime; and when an agent already reports a WebManager container's
+service down, there is no second "not answering" item or alert. New monitors still come only from the agents'
+discovery. Sites no monitor checks get a **No public monitor** badge.
+
+Alerts: `wm_unreachable` after 2 minutes of failed polls and `wm_recovered` (with `downForMs`) when it answers again.
+The answers are kept in `webmanager.json` (without the token).
+
 ## Data files and retention
 
 | File | Contents | Written |
@@ -234,6 +262,7 @@ Access policy does **not** (the connector doesn't go through Access): revoke it 
 | `settings.json` | dashboard settings, webhooks | on change |
 | `history.json` | check results and events | every 30 s and on shutdown |
 | `self.json` | heartbeat, outages, server events | every 15 s |
+| `webmanager.json` | last WebManager status feed answer per server (no token) | every poll |
 | `oauth.json` | Claude connector: registered clients, grants, SHA-256 hashes of codes and tokens | on connect, refresh, revoke |
 | `admin-password.txt` | generated API token | first start |
 
