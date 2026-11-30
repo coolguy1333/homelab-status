@@ -108,7 +108,8 @@ const webmanager = new WebManagerFeed(DATA_DIR, {
   // A site deleted in WebManager deletes the monitors that check its hostnames (hostnames another site still serves
   // are left out, so moving a domain to a new site keeps its monitor). Those hostnames are dismissed so the agents'
   // tunnel discovery doesn't add the monitors back, and remembered in webmanagerDismissed: when WebManager serves
-  // one of them again, it is un-dismissed and discovery can add its monitor again.
+  // one of them again, it is un-dismissed and discovery can add its monitor again. Only hostnames this added to
+  // autoDismissed go into webmanagerDismissed: one you had dismissed yourself before stays dismissed.
   onSitesDeleted: (deleted, served) => {
     let monitorsChanged = false, settingsChanged = false;
     const settings = store.settings;
@@ -119,8 +120,11 @@ const webmanager = new WebManagerFeed(DATA_DIR, {
         monitorsChanged = true;
         console.log(`[webmanager] Deleted monitor "${m.name}": site "${site.name}" was deleted in WebManager`);
       }
-      settings.autoDismissed = [...new Set([...(settings.autoDismissed || []), ...site.hostnames])].slice(-500);
-      settings.webmanagerDismissed = [...new Set([...(settings.webmanagerDismissed || []), ...site.hostnames])].slice(-500);
+      const already = new Set(settings.autoDismissed || []);
+      const added = site.hostnames.filter(h => !already.has(h));
+      if (!added.length) continue;
+      settings.autoDismissed = [...already, ...added].slice(-500);
+      settings.webmanagerDismissed = [...new Set([...(settings.webmanagerDismissed || []), ...added])].slice(-500);
       settingsChanged = true;
     }
     const back = (settings.webmanagerDismissed || []).filter(h => served.has(h));
@@ -772,6 +776,10 @@ async function handleApi(req, res, url) {
       if (needAuth()) return;
       if (m.autoHost) {
         store.settings.autoDismissed = [...new Set([...(store.settings.autoDismissed || []), m.autoHost])].slice(-500);
+        // Dismissed by hand now: WebManager serving it again must not un-dismiss it.
+        if ((store.settings.webmanagerDismissed || []).includes(m.autoHost)) {
+          store.settings.webmanagerDismissed = store.settings.webmanagerDismissed.filter(h => h !== m.autoHost);
+        }
         store.saveSettings();
       }
       removeMonitor(m);
