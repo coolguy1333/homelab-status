@@ -68,7 +68,9 @@ Requests the URL and checks the response.
 Hostnames with only an HTTPS DNS record and no A/AAAA record (how WebManager's domains on Cloudflare are set up) are
 reached the way a browser does: when the normal lookup finds no address, the record's address hints (or its target
 name) are used, asked from the server's own DNS resolvers. TLS is still checked against the real hostname. TCP monitors
-do the same.
+do the same. An answer counts only when it comes from the resolver and port the question was sent to, carries the
+question's random id, and its question section is the same name and type; anything else is ignored. A resolver that
+answers SERVFAIL or REFUSED is skipped for the next one (up to three).
 
 - **Up** when the final status code (after redirects) is in *Accepted status codes* and, if set, the *keyword* check passes.
 - Reports response time (whole request including redirects), HTTP status and, for HTTPS, **days until the TLS certificate expires** (highlighted under 30 and 14 days).
@@ -266,7 +268,9 @@ Deleted sites and apps: when a site or app disappears from the primary's answer 
 that check its hostnames are deleted, also on the peer server. Hostnames another site still serves are left alone, so
 moving a domain to a new site keeps its monitor. The deleted hostnames are dismissed, so the agents' tunnel discovery
 doesn't add them back, and remembered in `webmanagerDismissed`: deploy a site on one of them again and it is
-un-dismissed, so discovery adds its monitor again. As a guard against a bad answer, an empty site list, or more than
+un-dismissed, so discovery adds its monitor again. Only dismissals a deletion made are undone: a hostname you had
+dismissed yourself (by deleting its monitor) before its site was deleted, or that you dismiss yourself later, stays
+dismissed. As a guard against a bad answer, an empty site list, or more than
 half of the sites (and more than 3) gone at once, deletes nothing; the log says so.
 
 Alerts: `wm_unreachable` after 2 minutes of failed polls and `wm_recovered` (with `downForMs`) when it answers again.
