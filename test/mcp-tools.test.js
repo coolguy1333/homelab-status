@@ -13,7 +13,8 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const keys = o => Object.keys(o).sort();
 const isoOrNull = v => v === null || ISO.test(v);
 
-function setup({ ha = true, ...opts } = {}) {
+// haRole / haCluster: (now, default answer) -> what um-ha answers instead.
+function setup({ ha = true, haRole = (n, x) => x, haCluster = (n, x) => x, ...opts } = {}) {
   const dir = fx.tmpDir();
   fx.writeFixtures(dir, opts);
   const store = new Store(dir);
@@ -21,7 +22,7 @@ function setup({ ha = true, ...opts } = {}) {
   const now = Date.now();
   const fakeFetch = async u => {
     if (!ha) throw new Error('ECONNREFUSED');
-    const body = u.endsWith('/role') ? fx.haRole(now) : fx.haCluster(now);
+    const body = u.endsWith('/role') ? haRole(now, fx.haRole(now)) : haCluster(now, fx.haCluster(now));
     return { ok: true, json: async () => body };
   };
   const tools = createTools({ store, infra, version: '9.9.9', umHaUrl: 'http://127.0.0.1:1', fetch: fakeFetch });
@@ -80,6 +81,60 @@ test('get_ha_status', async () => {
   assert.equal(typeof h.epoch, 'number');
   assert.equal(h.peer_reachable, true);
   assert.equal(h.peer_healthy, true);
+});
+
+test('get_ha_status last_sync_at: on the primary, the replica\'s last copy of its data; on a replica, its own', async () => {
+  // The primary's own syncedAt is always null (it never copies from anyone): the replica's is what counts.
+  let now = 0;
+  let h = await setup({ haRole: (n, x) => { now = n; return x; } }).run('get_ha_status');
+  assert.equal(h.role, 'primary');
+  assert.equal(h.last_sync_at, new Date(now - 3000).toISOString(), 'the peer (replica) copied this server\'s data 3 s ago');
+  // Handing over (draining) is still the server whose data the replica copies.
+  h = await setup({ haRole: (n, x) => { now = n; return { ...x, role: 'draining' }; } }).run('get_ha_status');
+  assert.equal(h.role, 'draining');
+  assert.equal(h.last_sync_at, new Date(now - 3000).toISOString());
+  // The replica has not copied yet, or the other server isn't a replica: null, never the primary's own null-as-time.
+  h = await setup({ haCluster: (n, x) => ({ ...x, peer: { ...x.peer, syncedAt: null } }) }).run('get_ha_status');
+  assert.equal(h.last_sync_at, null);
+  h = await setup({ haCluster: (n, x) => ({ ...x, peer: { ...x.peer, role: 'primary', app: true, syncedAt: n - 1000 } }) }).run('get_ha_status');
+  assert.equal(h.last_sync_at, null, 'two primaries: nobody copies this server\'s data');
+  // On a replica: its own last copy from the primary, not the peer's (a primary's syncedAt is null anyway).
+  h = await setup({
+    haRole: (n, x) => { now = n; return { ...x, role: 'replica', syncedAt: n - 2000 }; },
+    haCluster: (n, x) => ({ self: { ...x.self, role: 'replica', syncedAt: n - 2000 }, peer: { ...x.peer, role: 'primary', app: true, syncedAt: null } }),
+  }).run('get_ha_status');
+  assert.equal(h.role, 'replica');
+  assert.equal(h.last_sync_at, new Date(now - 2000).toISOString());
+  assert.equal(h.peer_healthy, true);
+  // The description says which one it is.
+  const d = setup().tools.find(t => t.name === 'get_ha_status').description;
+  assert.match(d, /on the primary, when the replica last copied its data; on a replica, its own last copy/);
+});
+
+test('the Overview\'s server items read the same in get_overview as on the dashboard', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const ov = require('../lib/overview');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'dashboard.js'), 'utf8');
+  const start = src.indexOf('  const srvName = ');
+  const end = src.indexOf('  function roleLine(');
+  assert.ok(start > 0 && end > start, 'serverProblems block found in dashboard.js');
+  const now = Date.parse('2026-11-29T12:00:00Z');
+  const duration = sec => { sec = Math.max(0, Math.round(sec)); const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60; return d ? `${d}d ${h}h ${m}m` : h ? `${h}h ${m}m` : m ? `${m}m ${s}s` : `${s}s`; };
+  const ago = t => { if (!t) return '—'; const s = (now - t) / 1000; if (s < 5) return 'just now'; if (s < 60) return `${Math.round(s)}s ago`; if (s < 3600) return `${Math.floor(s / 60)}m ago`; const [a, b] = duration(s).split(' '); return `${a}${b && !/^0/.test(b) ? ` ${b}` : ''} ago`; };
+  const dash = cluster => new Function('st', 'duration', 'ago', `${src.slice(start, end)}\nreturn serverProblems();`)({ servers: cluster && { available: true, ...cluster } }, duration, ago)
+    .map(i => ({ level: i.level === 'err' ? 'error' : i.level, text: i.text }));
+  const base = fx.haCluster(now);
+  const cases = [
+    base,                                                                                   // replica copied 3 s ago: nothing
+    { ...base, peer: { ...base.peer, syncedAt: now - 125e3 } },                             // replica 2 min behind
+    { ...base, peer: { ...base.peer, syncedAt: null } },                                    // replica never copied
+    { ...base, peer: { ...base.peer, reachable: false, lastSeen: now - 3 * 3600e3 } },      // replica gone
+    { ...base, self: { ...base.self, update: { state: 'error', message: 'tests failed' } } },
+    null,
+  ];
+  for (const c of cases) assert.deepEqual(ov.serverProblems(c, now), dash(c), JSON.stringify(c && c.peer));
+  assert.match(ov.serverProblems(cases[1], now)[0].text, /um2 has not copied this server's data for 2m 5s/);
 });
 
 test('list_monitors: fields, filter, default limit 50, max 200, offset', async () => {
