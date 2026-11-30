@@ -695,3 +695,64 @@ test('the server deletes the monitors of a deleted site, keeps moved hostnames, 
   s = settings();
   assert.deepEqual(s.autoDismissed, []);
 });
+
+test('un-dismissing a hostname served again only undoes dismissals a WebManager deletion made, never yours', async t => {
+  // mine.example.com: dismissed by hand before its site was deleted. manual.example.com: dismissed by a deletion, then
+  // its monitor deleted by hand (dismissed by you now). shop.example.com: dismissed only by the deletion.
+  let sites = [site(1, 'Mine', 'mine.example.com'), site(2, 'Shop', 'shop.example.com'), site(3, 'Keep', 'keep.example.com')];
+  const wm = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(feed({ sites })));
+  });
+  await new Promise(r => wm.listen(0, '127.0.0.1', r));
+  t.after(() => wm.close());
+  const dataDir = fx.tmpDir('hs-wm-undismiss-');
+  const mon = (id, name, target, extra = {}) => ({ id, name, type: 'http', target, port: null, interval: 20, timeout: 10, retries: 1, method: 'GET', acceptedStatus: '200-499', keyword: '', paused: false, createdAt: 1, updatedAt: 1, ...extra });
+  fs.writeFileSync(path.join(dataDir, 'monitors.json'), JSON.stringify([
+    mon('ccccccccccc1', 'Mine health', 'https://mine.example.com/health'),
+    mon('ccccccccccc2', 'Shop (shop.example.com)', 'https://shop.example.com/', { autoHost: 'shop.example.com' }),
+    mon('ccccccccccc3', 'Manual (manual.example.com)', 'https://manual.example.com/', { autoHost: 'manual.example.com' }),
+  ]));
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ autoDismissed: ['mine.example.com', 'manual.example.com'], webmanagerDismissed: ['manual.example.com'] }));
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dataDir, ADMIN_PASSWORD: 'api-token-wm-tests',
+      WEBMANAGER_STATUS_URLS: `http://127.0.0.1:${wm.address().port}`, WEBMANAGER_STATUS_TOKEN: TOKEN, WEBMANAGER_POLL_MS: '10000' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let log = '';
+  child.stdout.on('data', d => { log += d; });
+  child.stderr.on('data', d => { log += d; });
+  t.after(() => new Promise(r => { child.on('exit', r); child.kill('SIGTERM'); }));
+  const call = (method, p) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: p, method, headers: { authorization: 'Bearer api-token-wm-tests' } }, res => {
+      let b = '';
+      res.on('data', c => { b += c; });
+      res.on('end', () => { try { resolve({ status: res.statusCode, body: JSON.parse(b) }); } catch (e) { reject(e); } });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  const settings = () => { try { return JSON.parse(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8')); } catch { return {}; } };
+  const waitFor = async (ok, ms) => {
+    for (let i = 0; i < ms / 100; i++) { try { if (await ok()) return; } catch { /* starting */ } await new Promise(r => setTimeout(r, 100)); }
+    throw new Error(`timed out\n${log}`);
+  };
+  await waitFor(() => fs.existsSync(path.join(dataDir, 'webmanager.json'))
+    && JSON.parse(fs.readFileSync(path.join(dataDir, 'webmanager.json'), 'utf8')).siteHosts?.['1'], 8000);
+  // You delete the Manual monitor by hand: now it's your dismissal, not WebManager's.
+  assert.equal((await call('DELETE', '/api/monitors/ccccccccccc3')).status, 200);
+  let s = settings();
+  assert.deepEqual(s.webmanagerDismissed, [], 'dismissed by hand: WebManager no longer un-dismisses it');
+  assert.ok(s.autoDismissed.includes('manual.example.com'));
+  // Mine and Shop deleted in WebManager.
+  sites = [site(3, 'Keep', 'keep.example.com')];
+  await waitFor(async () => (await call('GET', '/api/monitors')).body.length === 0, 30000);
+  s = settings();
+  assert.deepEqual(s.autoDismissed.sort(), ['manual.example.com', 'mine.example.com', 'shop.example.com']);
+  assert.deepEqual(s.webmanagerDismissed, ['shop.example.com'], 'mine.example.com was already dismissed by you');
+  // All three served again: only shop.example.com is un-dismissed.
+  sites = [site(3, 'Keep', 'keep.example.com'), site(4, 'Mine', 'mine.example.com'), site(5, 'Shop', 'shop.example.com'), site(6, 'Manual', 'manual.example.com')];
+  await waitFor(() => (settings().webmanagerDismissed || []).length === 0, 15000);
+  assert.deepEqual(settings().autoDismissed.sort(), ['manual.example.com', 'mine.example.com']);
+});
