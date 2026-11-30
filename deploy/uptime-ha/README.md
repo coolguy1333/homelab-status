@@ -69,7 +69,8 @@ anything for the other server to that server's `/control` with the shared token.
   seconds. If the handover doesn't finish within `HANDOVER_TIMEOUT` = 60 s, the peer starts serving
   again, and GOD waits 30 minutes before trying again.
 - `GET :8099/role` returns JSON (role, epoch, app health, last sync), and `GET :8099/active` returns 200
-  only on the healthy primary.
+  only on the healthy primary. `syncedAt` there is when *this* server last copied the primary's data, so it is
+  always `null` on the primary; the replica's time is on the Servers page and in the MCP `get_ha_status` tool.
 
 ## Install / reinstall
 
@@ -86,7 +87,7 @@ settings, the token, and the current role.
 ## Everyday commands
 
 ```bash
-curl -s 127.0.0.1:8099/role                 # role, epoch, last sync
+curl -s 127.0.0.1:8099/role                 # role, epoch, last sync (on a replica)
 journalctl -u um-ha -f                      # failover decisions
 journalctl -u uptime-monitor -f             # the app
 um-update --check                           # check GitHub now (or the Servers page)
