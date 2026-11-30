@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.23.1](https://github.com/coolguy1333/homelab-status/compare/v2.23.0...v2.23.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* dns fallback accepts only the answer to its own question from the resolver it asked ([dc50fc8](https://github.com/coolguy1333/homelab-status/commit/dc50fc8e31fbbc1d1101a4822245627e0cf77722))
+* get_ha_status reports the replica's last copy of the primary's data ([e983095](https://github.com/coolguy1333/homelab-status/commit/e9830955c0b5c437143d3e8aa7fd67144c6d67b1))
+* HA last sync on the primary, DNS answer checks, keep your own dismissals ([bf8d27b](https://github.com/coolguy1333/homelab-status/commit/bf8d27b0e99e1bdd04fe39f03770f568ee9d1676))
+* hostnames you dismissed stay dismissed when WebManager serves them again ([cf3065a](https://github.com/coolguy1333/homelab-status/commit/cf3065a2832106ff036bad687968a9edac46a4da))
+
 ## [2.23.0](https://github.com/coolguy1333/homelab-status/compare/v2.22.1...v2.23.0) (2026-11-29)
 
 
