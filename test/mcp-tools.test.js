@@ -30,9 +30,9 @@ function setup({ ha = true, haRole = (n, x) => x, haCluster = (n, x) => x, ...op
   return { tools, run, store, infra };
 }
 
-test('15 tools, all read-only, with short descriptions and closed schemas', () => {
+test('16 tools, all read-only, with short descriptions and closed schemas', () => {
   const { tools } = setup();
-  assert.deepEqual(tools.map(t => t.name), ['get_overview', 'list_monitors', 'get_monitor', 'list_agents', 'list_containers', 'list_approvals',
+  assert.deepEqual(tools.map(t => t.name), ['get_overview', 'list_monitors', 'get_monitor', 'list_agents', 'list_containers', 'list_vms', 'list_approvals',
     'list_update_runs', 'get_update_run', 'get_backups', 'list_events', 'get_agent_logs', 'get_claude_usage', 'list_services', 'get_ha_status', 'get_webmanager']);
   for (const t of tools) {
     assert.ok(t.description.length > 20 && t.description.length < 260, t.name);
@@ -45,13 +45,16 @@ test('get_overview', async () => {
   const { run } = setup();
   const o = await run('get_overview');
   assert.deepEqual(keys(o), ['counts', 'ha_role', 'needs_attention', 'version']);
-  assert.deepEqual(keys(o.counts), ['agents_online', 'agents_total', 'approvals_waiting', 'backup_problems', 'containers_stopped', 'monitors_down', 'monitors_up']);
+  assert.deepEqual(keys(o.counts), ['agents_online', 'agents_total', 'approvals_waiting', 'backup_problems', 'containers_stopped', 'monitors_down', 'monitors_up', 'vms_running', 'vms_total']);
   assert.equal(o.version, '9.9.9');
   assert.equal(o.ha_role, 'primary');
   assert.equal(o.counts.agents_total, 2);
   assert.equal(o.counts.agents_online, 1);           // connector2 reported an hour ago
   assert.equal(o.counts.approvals_waiting, 3);       // p1 on both, p2 only on connector2 (decided on connector1)
   assert.equal(o.counts.containers_stopped, 2);
+  assert.equal(o.counts.vms_running, 1);
+  assert.equal(o.counts.vms_total, 2);
+  assert.ok(o.needs_attention.some(i => i.text === 'VM vm-server (103) on HELP is stopped' && i.level === 'error'));
   assert.equal(o.counts.monitors_down, 0);
   for (const i of o.needs_attention) {
     assert.deepEqual(keys(i), ['area', 'level', 'text']);
@@ -61,7 +64,7 @@ test('get_overview', async () => {
   assert.match(texts, /Agent connector2 \(HELP\) offline/);
   assert.match(texts, /HOLY \(PBS\) is DOWN/);
   assert.match(texts, /ct3: last update rolled-back/);
-  assert.match(texts, /1 internal service down: ct0:80/);
+  assert.match(texts, /2 internal services down: ct0:80, vm-desktop:3389/);
   assert.match(texts, /GOD storage local is 95% full/);
   assert.equal(o.needs_attention[0].level, 'error');
   assert.equal(o.needs_attention[o.needs_attention.length - 1].level, 'info');
@@ -209,6 +212,27 @@ test('list_containers', async () => {
   await assert.rejects(run('list_containers', { agent: 'connector9' }), /Unknown agent/);
 });
 
+test('list_vms', async () => {
+  const { run } = setup();
+  const p = await run('list_vms');
+  assert.equal(p.total, 2);
+  const v = p.items.find(x => x.vmid === 102);
+  assert.deepEqual(keys(v), ['agent', 'cpu_pct', 'disk_bytes', 'failed_services', 'guest_agent', 'last_backup_at', 'mem_pct', 'name', 'start_at_boot', 'status', 'uptime_s', 'vmid']);
+  assert.equal(v.agent, 'connector2');
+  assert.equal(v.cpu_pct, 25);
+  assert.equal(v.mem_pct, 25);
+  assert.equal(v.uptime_s, 7200);
+  assert.deepEqual(v.failed_services, ['3389 (rdp)']);
+  const off = p.items.find(x => x.vmid === 103);
+  assert.equal(off.cpu_pct, null);
+  assert.equal(off.uptime_s, null);
+  assert.ok(ISO.test(off.last_backup_at));
+  assert.equal((await run('list_vms', { status: 'running' })).total, 1);
+  assert.equal((await run('list_vms', { agent: 'connector1' })).total, 0);
+  const sv = (await run('list_services', { agent: 'connector2' })).items;
+  assert.equal(sv.find(s => s.vmid === 102).guest, 'vm');
+});
+
 test('list_approvals: waiting items only, at most 50 packages', async () => {
   const { run } = setup();
   const { items } = await run('list_approvals');
@@ -301,10 +325,11 @@ test('get_claude_usage', async () => {
 test('list_services', async () => {
   const { run } = setup();
   const p = await run('list_services');
-  assert.equal(p.total, 2);
-  assert.deepEqual(keys(p.items[0]), ['agent', 'check', 'container', 'ip', 'last_check_at', 'port', 'process', 'response_ms', 'since', 'status', 'uptime_24h', 'vmid']);
-  assert.deepEqual((await run('list_services', { status: 'down' })).items.map(s => s.port), [80]);
-  assert.equal((await run('list_services', { agent: 'connector2' })).total, 0);
+  assert.equal(p.total, 3);
+  assert.deepEqual(keys(p.items[0]), ['agent', 'check', 'container', 'guest', 'ip', 'last_check_at', 'port', 'process', 'response_ms', 'since', 'status', 'uptime_24h', 'vmid']);
+  assert.deepEqual((await run('list_services', { status: 'down' })).items.map(s => s.port), [80, 3389]);
+  assert.equal((await run('list_services', { agent: 'connector2' })).total, 1);
+  assert.equal((await run('list_services', { agent: 'connector1' })).items[0].guest, 'container');
 });
 
 test('every time field is ISO 8601 or null', async () => {
