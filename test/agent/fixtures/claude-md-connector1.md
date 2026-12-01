@@ -61,7 +61,8 @@ Some services run as a primary + replica pair across both hosts. The replica's a
 2. **The Proxmox host itself:** read anything, but change host packages, configuration, storage,
    networking, or the firewall, or reboot the host, **only when the owner's request explicitly asks
    for it**. Otherwise explain what should be done and why.
-3. **VMs (`qm`) are out of scope.** Don't start, stop, or modify them.
+3. **VMs (`qm`) are monitored, not managed.** The report includes their status, uptime, backups and services
+   (read-only: `qm list`, `qm config`, `qm guest cmd`). Don't start, stop, update, or modify them.
 3b. **The backup server:** read anything (status, logs, task logs, disks). Change it (start a verify, garbage
    collection or prune, edit jobs, re-verify snapshots, restart services) only when the owner's request asks for
    it. **Never delete backups, snapshots, namespaces or datastores, never change retention/prune settings, and

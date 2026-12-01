@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Homelab agent: monitors and updates the LXC containers on one Proxmox host.
+"""Homelab agent: monitors and updates the LXC containers on one Proxmox host. Its VMs are monitored only
+(status, uptime, backups, services): never updated, snapshotted, started or stopped.
 
 Runs on a connector container as user `agent`, reaching its Proxmox host as root over SSH.
 
@@ -35,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.18.0"
+VERSION = "1.19.0"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -362,6 +363,44 @@ def collect(s):
     return host, containers
 
 
+def parse_vm_conf(out):
+    """onboot / QEMU guest agent / MACs per VM from `grep -H` over /etc/pve/qemu-server/*.conf."""
+    conf = {}
+    for m in re.finditer(r"/(\d+)\.conf:(onboot|agent|net\d+):\s*(.*)", out):
+        c = conf.setdefault(int(m.group(1)), {"onboot": False, "agent": False, "macs": []})
+        key, val = m.group(2), m.group(3).strip()
+        if key == "onboot":
+            c["onboot"] = val == "1"
+        elif key == "agent":
+            c["agent"] = bool(re.match(r"^(1|enabled=1)(,|$)", val)) or ",enabled=1" in val
+        else:
+            mac = re.search(r"=([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})", val)
+            if mac:
+                c["macs"].append(mac.group(1).lower())
+    return conf
+
+
+def collect_vms(node):
+    """Virtual machines on this host. They are monitored only (status, uptime, resources, backups and services):
+    the agent never updates, snapshots, starts or stops them."""
+    qemu = ssh_json(f"pvesh get /nodes/{node}/qemu --output-format json")
+    rc, out = ssh("grep -HE '^(onboot|agent|net[0-9]+):' /etc/pve/qemu-server/*.conf 2>/dev/null; true")
+    conf = parse_vm_conf(out)
+    vms = []
+    for v in qemu:
+        if v.get("template"):
+            continue
+        vmid = int(v["vmid"])
+        c = conf.get(vmid, {})
+        vms.append({
+            "vmid": vmid, "name": v.get("name"), "status": v.get("status"), "onboot": c.get("onboot", False),
+            "cpu": v.get("cpu"), "cpus": v.get("cpus"), "mem": v.get("mem"), "maxmem": v.get("maxmem"),
+            "maxdisk": v.get("maxdisk"), "uptime": v.get("uptime"),
+            "guestAgent": c.get("agent", False), "macs": c.get("macs", []),
+        })
+    return sorted(vms, key=lambda x: x["vmid"])
+
+
 def job_covers(job, vmid, node):
     if not job.get("enabled", 1) or (job.get("node") and job["node"] != node):
         return False
@@ -373,17 +412,26 @@ def job_covers(job, vmid, node):
 DISCOVER_EVERY_MIN = 90  # config: discover_every_min (60-120)
 
 
-def discovery(s, containers, force=False):
-    """Find what to monitor: listening services in every container, tunnel hostnames and WebManager sites.
+def discovery(s, containers, force=False, vms=()):
+    """Find what to monitor: listening services in every container and VM, tunnel hostnames and WebManager sites.
     It looks inside every container (pct exec), so it runs every 1-2 hours (discover_every_min, default 90), and
-    right away when the set of running containers changes (a new or restarted container is picked up quickly).
+    right away when the set of running guests changes (a new or restarted container or VM is picked up quickly).
+    A VM that was still booting (no address or nothing found yet) gets another look a few minutes later.
     Plain script, no Claude."""
     d = s.get("discovery") or {}
-    running = sorted(c["vmid"] for c in containers if c.get("status") == "running")
+    running = sorted([c["vmid"] for c in containers if c.get("status") == "running"]
+                     + [v["vmid"] for v in vms if v.get("status") == "running"])
     every = min(120, max(60, int(CFG.get("discover_every_min", DISCOVER_EVERY_MIN)))) * 60e3
-    if not force and d.get("t") and now_ms() - d["t"] < every and d.get("running") == running:
+    retry = d.get("retry") and now_ms() - d.get("t", 0) >= 4 * 60e3
+    if not force and d.get("t") and now_ms() - d["t"] < every and d.get("running") == running and not retry:
         return d
     services = discover_services(containers)
+    try:
+        vm_services, booting = discover_vm_services(vms)
+    except Exception as e:
+        log(f"VM discovery failed: {e}")
+        vm_services, booting = [], False
+    services += vm_services
     web = discover_webmanager(containers)
     for c in containers:
         c.pop("_webmanager", None)
@@ -395,23 +443,27 @@ def discovery(s, containers, force=False):
                 h = site["hosts"][0]
                 public.append({"host": h, "name": site["name"], "url": f"{site.get('scheme', 'https')}://{h}/",
                                "service": f"WebManager ({wm['container']})"})
-    why = "running containers changed" if d.get("t") and d.get("running") != running else "scheduled"
-    d = {"t": now_ms(), "running": running, "services": services, "public": public, "webmanager": web}
+    why = ("running guests changed" if d.get("t") and d.get("running") != running
+           else "VM was booting" if retry else "scheduled")
+    d = {"t": now_ms(), "running": running, "services": services, "public": public, "webmanager": web,
+         "retry": booting}
     s["discovery"] = d
     log(f"discovery ({why}): {len(services)} service check(s), {len(public)} public hostname(s)")
     return d
 
 
-def collect_slow(s, node, host, containers, force=False):
+def collect_slow(s, node, host, containers, force=False, vms=()):
     """Backups, backup jobs/tasks and snapshots: refreshed every 30 minutes. What to monitor (services, public
-    hostnames, WebManager sites) comes from discovery(), which has its own schedule."""
-    disc = discovery(s, containers)
+    hostnames, WebManager sites) comes from discovery(), which has its own schedule. VMs get backups (read-only),
+    not snapshots."""
+    disc = discovery(s, containers, vms=vms)
     slow = s.get("slow") or {}
     if not force and now_ms() - slow.get("t", 0) < 30 * 60e3:
         slow.update(services=disc["services"], public=disc["public"], webmanager=disc["webmanager"])
         s["slow"] = slow
         return slow
-    vmids = {c["vmid"] for c in containers}
+    ct_ids = {c["vmid"] for c in containers}
+    vmids = ct_ids | {v["vmid"] for v in vms}
     jobs = []
     try:
         for j in ssh_json("pvesh get /cluster/backup --output-format json"):
@@ -478,7 +530,7 @@ def collect_slow(s, node, host, containers, force=False):
     s["seenTasks"] = {k: v for k, v in seen.items() if now_ms() - v < 14 * 86400e3}
     names = {c["vmid"]: c["name"] for c in containers}
     snaps = {}
-    for v in sorted(vmids):
+    for v in sorted(ct_ids):
         try:
             snaps[v] = [{"name": x["name"], "t": (x.get("snaptime") or 0) * 1000, "description": (x.get("description") or "")[:120]}
                         for x in ssh_json(f"pvesh get /nodes/{node}/lxc/{v}/snapshot --output-format json") if x.get("name") != "current"]
@@ -655,23 +707,162 @@ def discover_services(containers):
             continue
         # The container's address itself (ping), before its ports.
         found.append({"key": f"{c['vmid']}:ping", "vmid": c["vmid"], "container": c["name"], "ip": ip, "port": 0, "proc": "ping"})
-        seen = set()
-        for line in ss_part.splitlines():
-            parts = line.split()
-            if len(parts) < 4:
-                continue
-            local = parts[3]
-            addr, _, port = local.rpartition(":")
-            if not port.isdigit() or addr.startswith("127.") or addr in ("[::1]", "::1") or "%lo" in addr:
-                continue
-            port = int(port)
-            if port in IGNORE_PORTS or port in seen or port == standby_port:
-                continue
-            seen.add(port)
-            m = re.search(r'users:\(\("([^"]+)"', line)
+        for port, proc in parse_listening(ss_part, skip=(standby_port,)):
             found.append({"key": f"{c['vmid']}:{port}", "vmid": c["vmid"], "container": c["name"], "ip": ip,
-                          "port": port, "proc": m.group(1) if m else None})
+                          "port": port, "proc": proc})
     return found
+
+
+def parse_listening(ss_out, skip=()):
+    """[(port, process)] from `ss -ltnpH`: TCP ports reachable from outside (not loopback-only), first one per port."""
+    out, seen = [], set()
+    for line in ss_out.splitlines():
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        addr, _, port = parts[3].rpartition(":")
+        if not port.isdigit() or addr.startswith("127.") or addr in ("[::1]", "::1") or "%lo" in addr:
+            continue
+        port = int(port)
+        if port in IGNORE_PORTS or port in seen or port in skip:
+            continue
+        seen.add(port)
+        m = re.search(r'users:\(\("([^"]+)"', line)
+        out.append((port, m.group(1) if m else None))
+    return out
+
+
+# VMs without the QEMU guest agent can't be looked inside: these common ports are tried from the LAN instead.
+VM_PROBE_PORTS = {22: "ssh", 80: "http", 443: "https", 445: "smb", 3000: None, 3389: "rdp", 5900: "vnc",
+                  8000: None, 8006: "proxmox", 8080: None, 8443: None, 9000: None, 25565: "minecraft"}
+VM_BOOT_GRACE = 600  # s: a VM up for less than this that shows nothing yet is looked at again a few minutes later
+
+
+def _ipv4(x):
+    return bool(re.match(r"^\d+\.\d+\.\d+\.\d+$", x or "")) and not x.startswith(("127.", "169.254."))
+
+
+def vm_agent_ip(vmid, macs):
+    """IPv4 address reported by the QEMU guest agent (the interface with the VM's own MAC first)."""
+    rc, out = ssh(f"qm guest cmd {int(vmid)} network-get-interfaces", 20, stdout_only=True)
+    if rc != 0:
+        return None
+    try:
+        ifaces = json.loads(out)
+    except ValueError:
+        return None
+    ifaces = sorted(ifaces, key=lambda i: (i.get("hardware-address") or "").lower() not in macs)
+    for i in ifaces:
+        for a in i.get("ip-addresses") or []:
+            if a.get("ip-address-type") == "ipv4" and _ipv4(a.get("ip-address")):
+                return a["ip-address"]
+    return None
+
+
+def parse_neigh(out):
+    """{mac: ipv4} from `ip -4 neigh show`."""
+    found = {}
+    for line in out.splitlines():
+        m = re.match(r"^(\d+\.\d+\.\d+\.\d+) .*lladdr ([0-9a-fA-F:]{17})", line)
+        if m and "FAILED" not in line and _ipv4(m.group(1)):
+            found.setdefault(m.group(2).lower(), m.group(1))
+    return found
+
+
+def bridge_sweep_cmd(addr_out):
+    """A host command that pings every address on the host's own bridge subnets (/24 or smaller) once, so the
+    neighbour table learns VMs the host has never talked to, then prints that table. Pings only: read-only."""
+    import ipaddress
+    targets = []
+    for m in re.finditer(r"^\d+:\s+(vmbr\S*)\s+inet (\d+\.\d+\.\d+\.\d+/\d+)", addr_out, re.M):
+        net = ipaddress.ip_interface(m.group(2)).network
+        if net.prefixlen >= 24 and not net.is_loopback:
+            targets += [str(h) for h in net.hosts()]
+    if not targets:
+        return None
+    return ("for a in " + " ".join(targets[:1024]) + "; do ping -c1 -W1 -q $a >/dev/null 2>&1 & done; wait; "
+            "ip -4 neigh show")
+
+
+def vm_ips(vms):
+    """{vmid: IPv4} for running VMs: from the guest agent when it is enabled, otherwise from the host's
+    neighbour table by MAC (after one ping sweep of the bridge subnet if a VM isn't in it yet)."""
+    ips, need = {}, []
+    for v in vms:
+        if v.get("status") != "running":
+            continue
+        ip = vm_agent_ip(v["vmid"], v.get("macs") or []) if v.get("guestAgent") else None
+        if ip:
+            ips[v["vmid"]] = ip
+        elif v.get("macs"):
+            need.append(v)
+    if need:
+        rc, out = ssh("ip -4 neigh show", 20, stdout_only=True)
+        neigh = parse_neigh(out if rc == 0 else "")
+        if any(not any(m in neigh for m in v["macs"]) for v in need):
+            rc, addrs = ssh("ip -4 -o addr show", 20, stdout_only=True)
+            cmd = bridge_sweep_cmd(addrs) if rc == 0 else None
+            if cmd:
+                rc, out = ssh(cmd, 60, stdout_only=True)
+                if rc == 0:
+                    neigh.update(parse_neigh(out))
+        for v in need:
+            ip = next((neigh[m] for m in v["macs"] if m in neigh), None)
+            if ip:
+                ips[v["vmid"]] = ip
+    return ips
+
+
+def vm_listening(vmid):
+    """Listening ports inside a VM through the QEMU guest agent (Linux guests); None if that doesn't work."""
+    rc, out = ssh(f"qm guest exec {int(vmid)} --timeout 15 -- sh -c 'ss -ltnpH 2>/dev/null'", 30, stdout_only=True)
+    if rc != 0:
+        return None
+    try:
+        r = json.loads(out)
+    except ValueError:
+        return None
+    if r.get("exitcode") != 0 or "out-data" not in r:
+        return None
+    return parse_listening(r["out-data"])
+
+
+def _probe(ip, port, timeout=1.5):
+    try:
+        with socket.create_connection((ip, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def discover_vm_services(vms):
+    """Services in running VMs: ping (only if the VM answers it: Windows doesn't by default) plus listening ports,
+    from inside via the guest agent, or else the common ports in VM_PROBE_PORTS that answer from the LAN.
+    Returns (services, booting): booting is True when a recently started VM showed nothing yet."""
+    running = [v for v in vms if v.get("status") == "running"]
+    if not running:
+        return [], False
+    ips = vm_ips(running)
+    found, booting = [], False
+    for v in running:
+        ip = ips.get(v["vmid"])
+        if not ip:
+            booting = booting or (v.get("uptime") or 0) < VM_BOOT_GRACE
+            continue
+        base = {"vmid": v["vmid"], "container": v["name"], "ip": ip, "guest": "vm"}
+        here = []
+        if _ping(ip, 2)[0]:
+            here.append({**base, "key": f"{v['vmid']}:ping", "port": 0, "proc": "ping"})
+        ports = vm_listening(v["vmid"]) if v.get("guestAgent") else None
+        if ports is None:
+            with ThreadPoolExecutor(max_workers=len(VM_PROBE_PORTS)) as ex:
+                ok = list(ex.map(lambda p: _probe(ip, p), VM_PROBE_PORTS))
+            ports = [(p, VM_PROBE_PORTS[p]) for p, up in zip(VM_PROBE_PORTS, ok) if up]
+        here += [{**base, "key": f"{v['vmid']}:{port}", "port": port, "proc": proc} for port, proc in ports]
+        if not here and (v.get("uptime") or 0) < VM_BOOT_GRACE:
+            booting = True
+        found += here
+    return found, booting
 
 
 WEBMANAGER_SITES_PY = r"""
@@ -844,7 +1035,9 @@ def task_result(t):
             **({"notMine": True} if t.get("notMine") else {})}
 
 
-def build_report(s, host, containers):
+def build_report(s, host, containers, vms=None):
+    if vms is None:
+        vms = (s.get("lastCollect") or {}).get("vms") or []
     tasks = [task_result(t) for t in s["tasks"].values() if not t.get("internal")]
     pending = sorted(s["pending"].values(), key=lambda p: p["t"])
     internal = [t for t in s["tasks"].values() if t.get("internal")]
@@ -854,7 +1047,7 @@ def build_report(s, host, containers):
     return {
         "agent": CFG["name"], "agentVersion": VERSION, "generatedAt": now_ms(),
         "quickAnswers": bool(CFG.get("quick_answers", True)),
-        "host": host, "containers": containers, "pending": pending,
+        "host": host, "containers": containers, "vms": vms, "pending": pending,
         "events": events, "updateRuns": s["updateRuns"][-20:],
         "backups": {k: (s.get("slow") or {}).get(k) for k in ("jobs", "tasks", "t", "pbs", "backupStale", "unreachableStorage")},
         "services": s.get("serviceChecks", []),
@@ -907,11 +1100,26 @@ def sync_now():
 CHECK_EVERY = 20  # seconds between service/core checks (like the dashboard's site monitors); config: check_every
 
 
+def drop_stopped_vms(results, node):
+    """Leave out the checks of VMs that are no longer running (shut down since the last discovery), so a VM being
+    switched off isn't reported as its services going down. Only asks the host when a VM check failed."""
+    bad = {r.get("vmid") for r in results if r.get("guest") == "vm" and not r.get("ok")}
+    if not bad or not node:
+        return results
+    try:
+        status = {int(v["vmid"]): v.get("status") for v in ssh_json(f"pvesh get /nodes/{node}/qemu --output-format json", 20)}
+    except Exception:
+        return results
+    off = {v for v in bad if status.get(v) != "running"}
+    return [r for r in results if r.get("vmid") not in off]
+
+
 def fast_checks():
     """Check the internal services and the core servers now and send the results to the dashboard(s)."""
     with state() as s:
         services = list((s.get("slow") or {}).get("services") or [])
-    results = check_services(services)
+        node = ((s.get("lastCollect") or {}).get("host") or {}).get("node")
+    results = drop_stopped_vms(check_services(services), node)
     core = check_core()
     now = now_ms()
     with state() as s:
@@ -989,27 +1197,39 @@ def cmd_report(send=True):
         clear_stale_progress(s)
         try:
             host, containers = collect(s)
+            last = s.get("lastCollect") or {}
             try:
-                slow = collect_slow(s, host["node"], host, containers)
+                vms = collect_vms(host["node"])
+            except Exception as e:
+                log(f"VM list failed: {e}")
+                vms = last.get("vms") or []
+            try:
+                slow = collect_slow(s, host["node"], host, containers, vms=vms)
             except Exception as e:
                 log(f"slow collect failed: {e}")
                 slow = s.get("slow") or {}
-            for c in containers:
+            for c in containers + vms:
                 b = (slow.get("backups") or {}).get(str(c["vmid"])) or {}
                 c["backup"] = {**b, "covered": any(c["vmid"] in j.get("covers", []) for j in slow.get("jobs", []))}
+            for c in containers:
                 c["snapshots"] = (slow.get("snapshots") or {}).get(str(c["vmid"]), [])
-            prev = {c["vmid"]: c["name"] for c in (s.get("lastCollect") or {}).get("containers", [])}
-            now_ids = {c["vmid"]: c["name"] for c in containers}
-            if prev:
+            for kind, now_list, prev_list in (("Container", containers, last.get("containers")),
+                                              ("VM", vms, last.get("vms"))):
+                if prev_list is None:  # first collect (or the first with VMs): nothing to compare with
+                    continue
+                prev = {c["vmid"]: c["name"] for c in prev_list}
+                now_ids = {c["vmid"]: c["name"] for c in now_list}
+                if not prev and kind == "Container":  # no containers at all = a bad collect; no VMs is normal
+                    continue
                 for v, n in prev.items():
                     if v not in now_ids:
-                        event("warn", f"Container {n} ({v}) is no longer on this host (deleted or migrated)", s)
+                        event("warn", f"{kind} {n} ({v}) is no longer on this host (deleted or migrated)", s)
                 for v, n in now_ids.items():
                     if v not in prev:
-                        event("info", f"New container on this host: {n} ({v})", s)
-            s["lastCollect"] = {"host": host, "containers": containers}
+                        event("info", f"New {kind.lower() if kind == 'Container' else kind} on this host: {n} ({v})", s)
+            s["lastCollect"] = {"host": host, "containers": containers, "vms": vms}
             if not checks_fresh(s):  # hl-poll not running (or old install): check here as before
-                s["serviceChecks"] = check_services(slow.get("services") or [])
+                s["serviceChecks"] = drop_stopped_vms(check_services(slow.get("services") or []), host["node"])
             if s.get("hostDownSince"):
                 event("info", f"Proxmox host {CFG['host']} reachable again", s)
                 s.pop("hostDownSince", None)
@@ -1018,7 +1238,7 @@ def cmd_report(send=True):
                 s["hostDownSince"] = now_ms()
                 event("error", f"Cannot reach Proxmox host {CFG['host']}: {e}", s)
             last = s.get("lastCollect") or {"host": {"node": None, "ip": CFG["host"], "storage": []}, "containers": []}
-            host, containers = last["host"], last["containers"]
+            host, containers, vms = last["host"], last["containers"], last.get("vms") or []
             host = dict(host, unreachable=True)
         else:
             autofix(s, host, containers)
@@ -1027,7 +1247,7 @@ def cmd_report(send=True):
                 pbs_host_status(s)
             except Exception as e:  # the backup server being down is reported elsewhere (core servers)
                 log(f"backup server status: {e}")
-        report = build_report(s, host, containers)
+        report = build_report(s, host, containers, vms)
 
     if not send:
         print(json.dumps(report, indent=2))
@@ -2499,7 +2719,7 @@ def cmd_action(pid):
             with state() as s:
                 s["pending"].pop(pid, None)
                 host, containers = collect(s)  # refreshes the "reboot needed" flag
-                s["lastCollect"] = {"host": host, "containers": containers}
+                s["lastCollect"] = {**(s.get("lastCollect") or {}), "host": host, "containers": containers}
             check_host_updates()
         elif kind == "host-reboot":
             with state() as s:

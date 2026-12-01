@@ -54,10 +54,15 @@ function writeFixtures(dir, { monitors = 3, events = 30, logLines = 300, now = D
     lastUpdate: k === 3 ? { t: now - H, result: 'rolled-back', msg: 'x' } : null,
     backup: k === 4 ? { covered: true } : { covered: true, last: { t: now - (k === 1 ? 100 : 2) * H, size: 1e9, storage: 'pbs', verified: 'ok' } },
   }));
+  const vms = [
+    { vmid: 102, name: 'vm-desktop', status: 'running', onboot: false, cpu: 0.25, cpus: 4, mem: 2e9, maxmem: 8e9, maxdisk: 64e9, uptime: 7200, guestAgent: false, macs: ['bc:24:11:5c:f2:1f'], backup: { covered: false } },
+    { vmid: 103, name: 'vm-server', status: 'stopped', onboot: true, cpu: 0, mem: 0, maxmem: 4e9, maxdisk: 32e9, uptime: 0, guestAgent: true, macs: [], backup: { covered: true, last: { t: now - 5 * H, size: 2e9, storage: 'pbs', verified: 'ok' } } },
+  ];
   const report = (node) => ({
     agent: node, agentVersion: '1.14.0', generatedAt: now,
     host: { node, ip: '192.168.10.23', cpu: 0.123, memory: { total: 64e9, used: 32e9 }, storage: [{ name: 'local', total: 100, used: 95 }, { name: 'data', total: 100, used: 10 }], rebootRequired: true },
     containers,
+    ...(node === 'HELP' ? { vms } : {}),
     pending: [
       { id: 'p1', kind: 'host-update', summary: 'Update the Proxmox host (80 packages)', packages: pkgs, t: now - 3 * H, details: SECRETS.chatText },
       { id: 'p2', kind: 'host-reboot', summary: 'Reboot', t: now - H },
@@ -101,6 +106,7 @@ function writeFixtures(dir, { monitors = 3, events = 30, logLines = 300, now = D
   w('checks.json', {
     svc: {
       'connector1|200:80': { agent: 'connector1', key: '200:80', info: { container: 'ct0', vmid: 200, ip: '192.168.10.100', port: 80, proc: 'nginx' }, r: [[now - 20e3, 0, null]], d: {}, status: 'down', since: now - 600e3, fails: 3, lastSeen: now - 20e3 },
+      'connector2|102:3389': { agent: 'connector2', key: '102:3389', info: { container: 'vm-desktop', vmid: 102, ip: '192.168.10.150', port: 3389, proc: 'rdp', guest: 'vm' }, r: [[now - 20e3, 0, null]], d: {}, status: 'down', since: now - 300e3, fails: 4, lastSeen: now - 20e3 },
       'connector1|200:ping': { agent: 'connector1', key: '200:ping', info: { container: 'ct0', vmid: 200, ip: '192.168.10.100', port: 0, proc: 'ping' }, r: [[now - 20e3, 1, 0.4]], d: {}, status: 'up', since: now - 9e6, fails: 0, lastSeen: now - 20e3 },
     },
     core: { HOLY: { name: 'HOLY', ip: '192.168.10.50', role: 'PBS', by: { connector1: { t: now - 20e3, ok: false } }, r: [[now - 20e3, 0, 0]], d: {}, status: 'down', since: now - 900e3 } },
