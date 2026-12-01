@@ -183,7 +183,7 @@ test('a site both servers report shows once, from the primary, and after a failo
   assert.deepEqual(v.sites.map(s => s.name), ['Blog', 'Shop']);
   assert.equal(v.sitesFrom.server, 'wm1');
   assert.deepEqual(v.servers.map(s => s.sitesShown), [true, false]);
-  assert.equal(ov.webmanagerAttention(v).length, 0);
+  assert.equal(ov.webmanagerAttention(v, T0).length, 0);
 
   // Failover: wm1 is gone, wm2 is promoted.
   answers[A] = 'down';
@@ -206,7 +206,7 @@ test('a site both servers report shows once, from the primary, and after a failo
   v = f.view();
   assert.equal(v.sitesFrom.server, 'wm2');
   assert.equal(v.sites.length, 2);
-  const items = ov.webmanagerIssues(v).filter(i => i.rule === 'failover').map(i => i.text);
+  const items = ov.webmanagerIssues(v, T0).filter(i => i.rule === 'failover').map(i => i.text);
   assert.deepEqual(items, ['was promoted to primary (failover from wm1)', 'two servers say they are primary'], 'each failover fact once, not once per server');
 });
 
@@ -229,12 +229,12 @@ test('a site with a matching monitor uses the monitor\'s status, with no second 
   await f.poll(A);
   v = f.view();
   assert.equal(v.sites[0].monitor.status, 'down');
-  const issues = ov.webmanagerIssues(v);
+  const issues = ov.webmanagerIssues(v, T0);
   assert.deepEqual(issues.map(i => i.key), ['site:3|down'], 'only the site no monitor checks');
   assert.deepEqual(alerts, [{ event: 'wm_problem', key: 'site:3|down', rule: 'down' }]);
   // The same in the dashboard's copy, and one Overview item for the whole thing.
-  assert.deepEqual(shape(dashboardRules().wmIssues(v)), shape(issues));
-  const all = ov.attention({ agents: [], services: [], core: [], servers: null, monitors: [], webmanager: v });
+  assert.deepEqual(shape(dashboardRules().wmIssues(v, T0)), shape(issues));
+  const all = ov.attention({ agents: [], services: [], core: [], servers: null, monitors: [], webmanager: v, now: T0 });
   assert.equal(all.filter(i => i.area === 'webmanager').length, 1);
 });
 
@@ -247,7 +247,7 @@ test('wm_unreachable stays quiet while an agent already reports that container\'
   const v = f.view();
   assert.equal(v.servers[0].agentDown.length, 1);
   assert.equal(v.servers[0].fails, 10);
-  assert.deepEqual(ov.webmanagerIssues(v), [], 'no second "unreachable" item');
+  assert.deepEqual(ov.webmanagerIssues(v, T0), [], 'no second "unreachable" item');
   // Matched by container name too (once the feed has told us its hostname).
   const g = makeFeed({ urls: [A], answers: { [A]: feed({ host: 'WebManager' }) }, services: [{ ...services[0], ip: '10.9.9.9' }] });
   await g.f.poll(A);
@@ -360,7 +360,7 @@ test('attention items for each rule, at most one per server and one per site, mi
   // Two primaries (no promotion reported): one item.
   const g = makeFeed({ urls: [A, B], answers: { [A]: feed({ host: 'wm1' }), [B]: feed({ host: 'wm2' }) } });
   await g.pollAll();
-  assert.deepEqual(ov.webmanagerIssues(g.f.view()).map(i => `${i.rule} ${i.text}`), ['failover two servers say they are primary']);
+  assert.deepEqual(ov.webmanagerIssues(g.f.view(), T0).map(i => `${i.rule} ${i.text}`), ['failover two servers say they are primary']);
 
   // The dashboard's attention() mirrors these rules.
   const dash = dashboardRules();
