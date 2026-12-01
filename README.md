@@ -7,10 +7,10 @@ Claude can read everything the dashboard shows through a read-only connector at 
 | Page | What it shows |
 |---|---|
 | **Overview** | A "needs attention" list, key numbers, a card per Proxmox host, and recent activity |
-| **Containers** | Every LXC on both hosts with CPU, memory, disk, services, updates, and backups. Row actions: start, shut down, reboot, snapshot, back up now, update now |
+| **CTs & VMs** | Every LXC on both hosts with CPU, memory, disk, services, updates, and backups. Row actions: start, shut down, reboot, snapshot, back up now, update now. VMs are listed below them, monitored only: status, uptime, CPU, memory, backups and services (via the QEMU guest agent, or a ping and common ports checked from the LAN); the agents never update, snapshot, start or stop them |
 | **Updates** | A live progress bar while an update runs, approvals (host updates and reboots, held-back updates), the nightly schedule per host (everything low-risk, or **security updates only**), run history, "run now", and per-container "security only" / "update all" |
 | **Backups** | Proxmox backup jobs, the last backup per container (age, size, PBS verification), failed runs, and snapshots |
-| **Uptime** | Public monitors (tunnel hostnames and WebManager sites are added automatically) and internal services found inside containers, checked on the LAN |
+| **Uptime** | Public monitors (tunnel hostnames and WebManager sites are added automatically) and internal services found inside containers and VMs, checked on the LAN |
 | **Ask agents** | A chat inbox: questions and fix requests to one host's agent, or to every agent at once (**Datacenter**, one combined answer). Follow-ups remember the conversation; messages can be copied, asked again, cancelled or deleted |
 | **Activity** | Everything the agents did or noticed |
 | **Logs** | Each update run step by step (apt output included) with a live view while it runs, and the agents' own log (search, filter, copy, download) |

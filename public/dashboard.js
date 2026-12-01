@@ -114,6 +114,12 @@ const Dash = (() => {
     for (const a of agents()) for (const c of ((a.report || {}).containers || [])) out.push({ ...c, host: hostOf(a), agent: a.name });
     return out;
   }
+  // VMs (agent 1.19+): monitored only (status, uptime, backups, services), never updated by the agents.
+  function vms() {
+    const out = [];
+    for (const a of agents()) for (const v of ((a.report || {}).vms || [])) out.push({ ...v, host: hostOf(a), agent: a.name });
+    return out;
+  }
   const services = () => (st.data ? st.data.services || [] : []);
   const coreServers = () => (st.data ? st.data.core || [] : []);
   const svcFor = (agent, vmid) => services().filter(s => s.agent === agent && s.vmid === vmid);
@@ -247,6 +253,7 @@ const Dash = (() => {
       if (!bstale && (bs === 'missing' || bs === 'stale')) push('warn', `${c.name}: ${bs === 'missing' ? 'no backup yet' : `last backup ${ago(c.backup.last.t)}`}`, 'backups');
       if (c.maxdisk && c.disk / c.maxdisk >= 0.9) push('warn', `${c.name} disk is ${Math.round(c.disk / c.maxdisk * 100)}% full`, 'containers');
     }
+    for (const v of vms()) if (v.onboot && v.status !== 'running') push('err', `VM ${v.name} (${v.vmid}) on ${v.host} is ${v.status}`, 'containers');
     const mDown = ((d && d.monitors) || []).filter(m => m.status === 'down');
     if (mDown.length) push('err', `${mDown.length} public site${mDown.length > 1 ? 's' : ''} down: ${mDown.slice(0, 3).map(m => m.name).join(', ')}${mDown.length > 3 ? '…' : ''}`, 'uptime');
     const sDown = services().filter(s => s.status === 'down' && !s.stale);
@@ -411,6 +418,7 @@ const Dash = (() => {
   function viewOverview(d) {
     const att = attention(d);
     const cs = containers();
+    const vs = vms();
     const running = cs.filter(c => c.status === 'running').length;
     const mons = (d.monitors || []);
     const monsUp = mons.filter(m => m.status === 'up').length;
@@ -430,7 +438,8 @@ const Dash = (() => {
       : `<div class="card attention ok"><span class="att-ok">✓</span><div><h3>Everything looks healthy</h3><p class="muted">All hosts reporting, containers running, backups fresh and sites up.</p></div></div>`;
 
     const kpis = `<div class="kpis">
-      ${kpi('Containers', `${running}<span class="kpi-of">/${cs.length}</span>`, 'running', running < cs.filter(c => c.onboot).length ? 'bad' : '', 'containers')}
+      ${kpi('Containers', `${running}<span class="kpi-of">/${cs.length}</span>`, `running${vs.length ? ` · VMs ${vs.filter(v => v.status === 'running').length}/${vs.length}` : ''}`,
+    running < cs.filter(c => c.onboot).length || vs.some(v => v.onboot && v.status !== 'running') ? 'bad' : '', 'containers')}
       ${kpi('Public sites', `${monsUp}<span class="kpi-of">/${mons.length}</span>`, 'up', mons.some(m => m.status === 'down') ? 'bad' : '', 'uptime')}
       ${kpi('Internal services', `${svcUp}<span class="kpi-of">/${svcs.length}</span>`, 'answering', svcUp < svcs.length ? 'bad' : '', 'uptime')}
       ${kpi('Updates pending', upd, sec ? `<span class="pct-bad">${sec} security</span> · nightly` : 'installed nightly', '', 'updates')}
@@ -572,7 +581,8 @@ const Dash = (() => {
     const statusTxt = !a.receivedAt ? 'never reported' : a.online ? `reported ${ago(a.receivedAt)}` : `OFFLINE since ${ago(a.receivedAt)}`;
     if (!a.report) return `<div class="card host"><div class="host-head">${dot(st2)}<div><h3>${esc(a.name)}</h3><div class="muted">${esc(statusTxt)}</div></div></div><p class="muted">Waiting for the first report from this agent.</p></div>`;
     const storage = (h.storage || []).map(s => `<div class="kv"><span>${esc(s.name)}</span>${meter(s.used, s.total)}</div>`).join('');
-    const chips = cs.slice().sort((x, y) => x.vmid - y.vmid).map(c => `<span class="chip" title="${esc(`${c.vmid} · ${c.status}`)}">${dot(c.status === 'running' ? 'up' : c.onboot ? 'down' : '')}${esc(c.name)}</span>`).join('');
+    const chips = cs.slice().sort((x, y) => x.vmid - y.vmid).map(c => `<span class="chip" title="${esc(`${c.vmid} · ${c.status}`)}">${dot(c.status === 'running' ? 'up' : c.onboot ? 'down' : '')}${esc(c.name)}</span>`).join('')
+      + (r.vms || []).slice().sort((x, y) => x.vmid - y.vmid).map(v => `<span class="chip chip-vm" title="${esc(`VM ${v.vmid} · ${v.status}`)}">${dot(v.status === 'running' ? 'up' : v.onboot ? 'down' : '')}${esc(v.name)}<span class="vm-tag">VM</span></span>`).join('');
     const upd = h.updates || {};
     const jobs = (r.backups && r.backups.jobs) || [];
     const next = jobs.map(j => j.nextRun).filter(Boolean).sort()[0];
@@ -815,6 +825,7 @@ const Dash = (() => {
 
   function viewContainers() {
     const f = st.filters;
+    const vmTotal = vms().length;
     let cs = containers();
     if (f.host) cs = cs.filter(c => c.host === f.host);
     if (f.status === 'running') cs = cs.filter(c => c.status === 'running');
@@ -844,14 +855,81 @@ const Dash = (() => {
         <td>${lu ? `<span class="${lu.result === 'ok' ? 'pct-good' : lu.result === 'held' ? 'pct-warn' : 'pct-bad'}">${esc(lu.result)}</span> <span class="muted">${esc(ago(lu.t))}</span>` : '<span class="muted">—</span>'}</td>
       </tr>${open ? `<tr class="cdetail"><td colspan="11">${containerDetail(c, sv)}</td></tr>` : ''}`;
     }).join('');
-    return `${pageHead('Containers', `${cs.length} LXC container${cs.length === 1 ? '' : 's'} · click a row for details`)}
+    return `${pageHead('Containers & VMs', `${cs.length} LXC container${cs.length === 1 ? '' : 's'}${vmTotal ? ` · ${vmTotal} VM${vmTotal === 1 ? '' : 's'}` : ''} · click a row for details`)}
       <div class="toolbar">${hostFilter('host')}
         <div class="seg" data-filter="status">${[['', 'All'], ['running', 'Running'], ['problem', 'Problems']].map(([v, l]) => `<button class="${f.status === v ? 'on' : ''}" data-val="${v}">${l}</button>`).join('')}</div>
-        <input type="search" class="search" data-filter-input="q" placeholder="Search containers…" value="${esc(f.q)}">
+        <input type="search" class="search" data-filter-input="q" placeholder="Search containers and VMs…" value="${esc(f.q)}">
       </div>
       <div class="card table-card"><div class="table-wrap"><table class="ctable ct-containers">
         <thead><tr><th></th><th>ID</th><th>Name</th><th>Host</th><th>CPU</th><th>Memory</th><th>Disk</th><th>Services</th><th>Updates</th><th>Last backup</th><th>Last update</th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="11" class="muted">No containers match.</td></tr>'}</tbody></table></div></div>`;
+        <tbody>${rows || '<tr><td colspan="11" class="muted">No containers match.</td></tr>'}</tbody></table></div></div>
+      ${vmTotal ? vmTable(f) : ''}`;
+  }
+
+  // VMs: monitored only. No updates, snapshots or power buttons (the agents never touch VMs).
+  function vmTable(f) {
+    let vs = vms();
+    if (f.host) vs = vs.filter(v => v.host === f.host);
+    if (f.status === 'running') vs = vs.filter(v => v.status === 'running');
+    if (f.status === 'problem') vs = vs.filter(v => (v.onboot && v.status !== 'running') || svcFor(v.agent, v.vmid).some(s => s.status === 'down' && !s.stale));
+    if (f.q) { const q = f.q.toLowerCase(); vs = vs.filter(v => `${v.name} ${v.vmid} ${v.host} vm`.toLowerCase().includes(q)); }
+    vs.sort((x, y) => x.host.localeCompare(y.host) || (y.status === 'running') - (x.status === 'running') || x.vmid - y.vmid);
+    const rows = vs.map(v => {
+      const id = `${v.agent}:${v.vmid}`;
+      const open = st.expanded.has(id);
+      const running = v.status === 'running';
+      const sv = svcFor(v.agent, v.vmid).filter(s => running || !s.stale);
+      const svUp = sv.filter(s => s.status === 'up').length;
+      const age = backupAge(v);
+      return `<tr class="crow${open ? ' open' : ''}" data-ct="${esc(id)}" tabindex="0">
+        <td>${dot(running ? 'up' : v.onboot ? 'down' : '')}</td>
+        <td class="num">${v.vmid}</td>
+        <td><b>${esc(v.name)}</b><span class="sub-host muted">${esc(v.host)} · ${v.vmid}</span></td>
+        <td>${esc(v.host)}</td>
+        <td>${running ? cpuMeter(v.cpu) : `<span class="${v.onboot ? 'pct-bad' : 'muted'}">${esc(v.status)}</span>`}</td>
+        <td>${running ? meter(v.mem, v.maxmem) : ''}</td>
+        <td class="num">${v.maxdisk ? bytes(v.maxdisk) : '<span class="muted">—</span>'}</td>
+        <td>${running && v.uptime ? esc(duration(v.uptime).split(' ').slice(0, 2).join(' ')) : '<span class="muted">—</span>'}</td>
+        <td class="num">${sv.length ? `<span class="${svUp < sv.length ? 'pct-bad' : ''}">${svUp}/${sv.length}</span>` : '<span class="muted">—</span>'}</td>
+        <td><span class="${age == null ? 'muted' : ageCls(age)}">${age == null ? (v.backup && v.backup.covered ? 'none' : 'not backed up') : ago(v.backup.last.t)}</span></td>
+      </tr>${open ? `<tr class="cdetail"><td colspan="10">${vmDetail(v, sv)}</td></tr>` : ''}`;
+    }).join('');
+    return `<h3 class="sec-title">Virtual machines <span class="muted">· monitored only, never updated</span></h3>
+      <div class="card table-card"><div class="table-wrap"><table class="ctable ct-vms">
+        <thead><tr><th></th><th>ID</th><th>Name</th><th>Host</th><th>CPU</th><th>Memory</th><th>Disk</th><th>Uptime</th><th>Services</th><th>Last backup</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="10" class="muted">No VMs match.</td></tr>'}</tbody></table></div></div>`;
+  }
+
+  function vmDetail(v, sv) {
+    const b = v.backup || {};
+    const running = v.status === 'running';
+    const how = v.guestAgent ? 'listening ports from the QEMU guest agent' : 'common ports checked from the LAN (the QEMU guest agent is off)';
+    const svc = sv.length ? `<table class="mini"><tbody>${sv.sort((x, y) => x.port - y.port).map(s => `<tr><td>${dot(s.stale ? '' : s.status === 'up' ? 'up' : 'down')}${s.port ? `:${s.port}` : 'IP'}</td><td>${esc(s.proc || '')}</td><td class="muted">${esc(s.ip)}</td><td>${pct(s.uptime24h)}</td></tr>`).join('')}</tbody></table>`
+      : `<p class="muted">${running ? 'Nothing found yet (looked up when the VM starts and every 90 minutes).' : 'The VM is not running.'}</p>`;
+    return `<div class="cd-grid">
+      <div><h4>Services</h4>${svc}${running ? `<p class="muted small">Found via ${how}.</p>` : ''}</div>
+      <div><h4>Backups</h4>
+        <div class="kvlist">
+          <div><span>Covered by a job</span><b>${b.covered ? 'yes' : 'no'}</b></div>
+          <div><span>Last backup</span><b>${b.last ? `${esc(fmtDate(b.last.t))} (${esc(ago(b.last.t))})` : '—'}</b></div>
+          <div><span>Size</span><b>${b.last && b.last.size ? bytes(b.last.size) : '—'}</b></div>
+          <div><span>Verified</span><b>${b.last ? esc(b.last.verified || 'not yet') : '—'}</b></div>
+          <div><span>Backups kept</span><b>${b.count || 0}${b.size ? ` · ${bytes(b.size)}` : ''}</b></div>
+        </div></div>
+      <div><h4>VM</h4>
+        <div class="kvlist">
+          <div><span>Status</span><b>${esc(v.status || '?')}</b></div>
+          <div><span>Start at boot</span><b>${v.onboot ? 'yes' : 'no'}</b></div>
+          <div><span>vCPUs</span><b>${v.cpus ?? '—'}</b></div>
+          <div><span>Memory</span><b>${v.maxmem ? bytes(v.maxmem) : '—'}</b></div>
+          <div><span>Guest agent</span><b>${v.guestAgent ? 'on' : 'off'}</b></div>
+        </div></div>
+    </div>
+    <div class="cd-actions">
+      <span class="muted">VMs are monitored only: the agents don't update, snapshot, start or stop them.</span>
+      <span class="spacer"></span>
+      <button class="btn small" data-ask="${esc(v.agent)}" data-prefill="${esc(`About ${v.name} (VM ${v.vmid}) on ${v.host}: `)}">✦ Ask about ${esc(v.name)}</button>
+    </div>`;
   }
 
   function containerDetail(c, sv) {
@@ -1110,14 +1188,14 @@ const Dash = (() => {
     const groups = new Map();
     for (const s of sv) {
       const k = `${s.agent}:${s.vmid}`;
-      if (!groups.has(k)) groups.set(k, { name: s.container, vmid: s.vmid, agent: s.agent, list: [] });
+      if (!groups.has(k)) groups.set(k, { name: s.container, vmid: s.vmid, agent: s.agent, vm: s.guest === 'vm', list: [] });
       groups.get(k).list.push(s);
     }
     const hostName = ag => { const a = agents().find(x => x.name === ag); return a ? hostOf(a) : ag; };
     const cards = [...groups.values()].sort((x, y) => x.name.localeCompare(y.name)).map(g => {
       const down = g.list.filter(s => s.status === 'down').length;
       return `<div class="card svc-card">
-        <div class="svc-head">${dot(down ? 'down' : 'up')}<b>${esc(g.name)}</b><span class="muted">${g.vmid} · ${esc(hostName(g.agent))} · ${esc(g.list[0].ip || '')}</span></div>
+        <div class="svc-head">${dot(down ? 'down' : 'up')}<b>${esc(g.name)}</b>${g.vm ? '<span class="vm-tag">VM</span>' : ''}<span class="muted">${g.vmid} · ${esc(hostName(g.agent))} · ${esc(g.list[0].ip || '')}</span></div>
         ${g.list.sort((x, y) => x.port - y.port).map(s => `<div class="svc-row${s.stale ? ' stale' : ''}">
           <span class="svc-port">${dot(s.stale ? '' : s.status === 'up' ? 'up' : 'down')}${s.port ? `:${s.port}` : 'IP'}</span>
           <span class="svc-proc">${esc(s.proc || '')}</span>
@@ -1598,7 +1676,7 @@ const Dash = (() => {
     const att = attention(d);
     const set = (k, n, cls = '') => { const el = $(`[data-badge="${k}"]`); if (el) { el.textContent = n ? String(n) : ''; el.className = `nb ${n ? cls : ''}`; } };
     set('overview', att.filter(i => i.level === 'err').length, 'bad');
-    set('containers', containers().filter(c => c.onboot && c.status !== 'running').length, 'bad');
+    set('containers', [...containers(), ...vms()].filter(c => c.onboot && c.status !== 'running').length, 'bad');
     set('updates', agents().reduce((n, a) => n + ((a.report && a.report.pending) || []).filter(p => !a.decisions[p.id]).length, 0), 'warn');
     set('backups', att.filter(i => i.view === 'backups').length, 'warn');
     set('uptime', ((d.monitors || []).filter(m => m.status === 'down').length) + services().filter(s => s.status === 'down' && !s.stale).length + coreServers().filter(c => c.status === 'down' || c.status === 'degraded').length, 'bad');

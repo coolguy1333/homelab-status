@@ -180,11 +180,12 @@ Tools (arguments in brackets are optional; lists take `limit` (default 50, max 2
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `get_overview` | — | `needs_attention` [{level, area, text}] (the Overview logic), `counts` {monitors_up, monitors_down, agents_online, agents_total, containers_stopped, approvals_waiting, backup_problems}, `version`, `ha_role` |
+| `get_overview` | — | `needs_attention` [{level, area, text}] (the Overview logic), `counts` {monitors_up, monitors_down, agents_online, agents_total, containers_stopped, vms_running, vms_total, approvals_waiting, backup_problems}, `version`, `ha_role` |
 | `list_monitors` | [status: up\|down\|paused] | id, name, type, status, uptime_24h, uptime_30d, last_check_at, response_ms, target |
 | `get_monitor` | id | the above + `last_24h` (≤ 48 points {t, up_pct, avg_ms}) + last 20 `events` |
 | `list_agents` | — | name, online, last_report_at, agent_version, host {name, cpu_pct, mem_pct, storage [{name, used_pct}]} |
 | `list_containers` | [agent], [status: running\|stopped] | agent, vmid, name, status, cpu_pct, mem_pct, disk_pct, updates {total, security}, last_backup_at, failed_services (internal service checks of that container that are down) |
+| `list_vms` | [agent], [status: running\|stopped] | agent, vmid, name, status, start_at_boot, uptime_s, cpu_pct, mem_pct, disk_bytes, guest_agent, last_backup_at, failed_services. VMs are monitored only (agent 1.19+) |
 | `list_approvals` | [agent] | id, agent, kind, title, packages (≤ 50 {name, from, to}; `packages_total` when cut), since |
 | `list_update_runs` | agent, [limit ≤ 40] | id, title, mode, started_at, finished_at, result (ok\|warnings\|problems), containers {done, total}, outcome {installed, held, rolled_back, failed} |
 | `get_update_run` | agent, id, [log_lines: 100, ≤ 200] | the above + summary, containers_outcome [{vmid, name, outcome, detail}], log tail |
@@ -192,6 +193,6 @@ Tools (arguments in brackets are optional; lists take `limit` (default 50, max 2
 | `list_events` | [agent], [level], [since] | t, agent, level, message (newest first) |
 | `get_agent_logs` | agent, [level], [limit: 100, ≤ 200] | lines {t, process, level, message} (oldest first) |
 | `get_claude_usage` | [agent] | today / week / month {runs, input, output, cache_read, cache_write, cost} + last 15 runs {t, agent, kind, label, tokens, cost} |
-| `list_services` | [agent], [status: up\|down\|stale] | agent, container, vmid, ip, port, check, process, status, since, uptime_24h, last_check_at, response_ms |
+| `list_services` | [agent], [status: up\|down\|stale] | agent, container, guest (container\|vm), vmid, ip, port, check, process, status, since, uptime_24h, last_check_at, response_ms |
 | `get_ha_status` | — | role, epoch, last_sync_at, peer_reachable, peer_healthy (all `null` without um-ha). `last_sync_at` is when the replica last copied the primary's data: on the primary (or one handing over) it is the other server's last copy of this server's data, the same time the Servers page shows on the replica's card (`null` if the other server isn't a replica or hasn't copied yet); on a replica it is its own last copy |
 | `get_webmanager` | [server], [status] | `enabled`, `sites_from`, `servers` [{name, url, reachable, error, consecutive_failures, role, version, update, cpu/memory/disk, replication, failover, health, backups, …}], `sites` (paged) [{id, name, hostnames, kind, status, up, uptime_30d, up_source (monitor\|webmanager), source, app}]. `server` = hostname or URL; `status` = up, down or a WebManager status |
