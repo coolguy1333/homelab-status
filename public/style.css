@@ -499,7 +499,7 @@ label.pkg .muted { text-align: right; }
 .view > .card, .view > .kpis, .view > .hosts { min-width: 0; }
 @media (max-width: 760px) {
   .ct-containers th:nth-child(5), .ct-containers td:nth-child(5), .ct-containers th:nth-child(6), .ct-containers td:nth-child(6),
-  .ct-containers th:nth-child(8), .ct-containers td:nth-child(8), .ct-containers th:nth-child(11), .ct-containers td:nth-child(11) { display: none; }
+  .ct-containers th:nth-child(9), .ct-containers td:nth-child(9), .ct-containers th:nth-child(11), .ct-containers td:nth-child(11) { display: none; }
   tr.cdetail td:nth-child(n) { display: table-cell; }
   .ct-updates th:nth-child(2), .ct-updates td:nth-child(2), .ct-updates th:nth-child(5), .ct-updates td:nth-child(5),
   .ct-updates th:nth-child(7), .ct-updates td:nth-child(7) { display: none; }

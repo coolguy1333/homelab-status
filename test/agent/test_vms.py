@@ -61,12 +61,11 @@ class Addresses(unittest.TestCase):
         addrs = ("1: lo    inet 127.0.0.1/8 scope host lo\n"
                  "5: vmbr0    inet 192.168.10.81/24 scope global vmbr0\n"
                  "6: vmbr1    inet 10.0.0.1/16 scope global vmbr1\n"
-                 "7: eno1    inet 192.168.20.5/24 scope global eno1\n")
+                 "8: ch001    inet 10.200.1.1/24 scope global ch001\n")   # an SDN vnet (from `type bridge`)
         cmd = hl.bridge_sweep_cmd(addrs)
         self.assertIn("192.168.10.1 ", cmd)
-        self.assertIn("192.168.10.254;", cmd)
+        self.assertIn("10.200.1.254;", cmd)
         self.assertNotIn("10.0.", cmd)
-        self.assertNotIn("192.168.20.", cmd)
         self.assertIsNone(hl.bridge_sweep_cmd("1: lo    inet 127.0.0.1/8 scope host lo\n"))
 
     def test_vm_ips_agent_then_neighbour_with_one_sweep(self):
@@ -81,7 +80,7 @@ class Addresses(unittest.TestCase):
                 return 0, json.dumps(ifaces)
             if cmd == "ip -4 neigh show":
                 return 0, ""
-            if cmd == "ip -4 -o addr show":
+            if cmd == "ip -4 -o addr show type bridge":
                 return 0, "5: vmbr0    inet 192.168.10.81/24 scope global vmbr0\n"
             if cmd.startswith("for a in"):
                 return 0, "192.168.10.50 dev vmbr0 lladdr bc:24:11:5c:f2:1f REACHABLE\n"
