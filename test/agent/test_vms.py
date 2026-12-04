@@ -3,6 +3,7 @@
 Run: python3 -m unittest discover -s test/agent   (standard library only, no network or SSH)
 """
 import importlib.util
+import ipaddress
 import json
 import os
 import unittest
@@ -24,6 +25,7 @@ def load():
     spec.loader.exec_module(hl)
     hl.CFG = {"name": "connector2", "host": "192.168.10.81"}
     hl.log = lambda *a, **k: None
+    hl.LOCAL_NETS = [ipaddress.ip_network("192.168.10.0/24")]   # not the test machine's own networks
     return hl
 
 
@@ -102,7 +104,8 @@ class Discovery(unittest.TestCase):
               "LISTEN 0 128 *:8080 *:* users:((\"java\",pid=3,fd=3))\n")
         hl.ssh = lambda cmd, timeout=120, stdout_only=False, host=None: (
             (0, json.dumps({"exitcode": 0, "exited": 1, "out-data": ss})) if cmd.startswith("qm guest exec 104") else (1, "no"))
-        hl._probe = lambda ip, port, timeout=1.5: port == 3389
+        # 104's guest-agent ports answer; 102 has no guest agent and only RDP answers among the common ports.
+        hl._probe = lambda ip, port, timeout=1.5: port == 3389 or ip == "192.168.10.60"
         vms = [{"vmid": 104, "name": "vivi", "status": "running", "guestAgent": True, "uptime": 9999},
                {"vmid": 102, "name": "Ephraim", "status": "running", "guestAgent": False, "uptime": 9999},
                {"vmid": 103, "name": "Off", "status": "stopped"}]

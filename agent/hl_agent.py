@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.20.0"
+VERSION = "1.20.1"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -427,7 +427,8 @@ def discovery(s, containers, force=False, vms=()):
         return d
     services = discover_services(containers)
     try:
-        vm_services, booting = discover_vm_services(vms)
+        known_up = {r.get("key") for r in (s.get("serviceChecks") or []) if r.get("guest") == "vm" and r.get("ok")}
+        vm_services, booting = discover_vm_services(vms, known_up)
     except Exception as e:
         log(f"VM discovery failed: {e}")
         vm_services, booting = [], False
@@ -713,8 +714,13 @@ def discover_services(containers):
     return found
 
 
-def parse_listening(ss_out, skip=()):
-    """[(port, process)] from `ss -ltnpH`: TCP ports reachable from outside (not loopback-only), first one per port."""
+LISTEN_ANY = ("0.0.0.0", "*", "[::]", "::")
+
+
+def parse_listening(ss_out, skip=(), addrs=None):
+    """[(port, process)] from `ss -ltnpH`: TCP ports reachable from outside (not loopback-only), first one per port.
+    With `addrs` (the guest's own IPs) only ports bound to every address or to one of those count: a port bound to
+    another interface (e.g. tailscaled on the Tailscale address) can't be reached at the guest's LAN address."""
     out, seen = [], set()
     for line in ss_out.splitlines():
         parts = line.split()
@@ -722,6 +728,8 @@ def parse_listening(ss_out, skip=()):
             continue
         addr, _, port = parts[3].rpartition(":")
         if not port.isdigit() or addr.startswith("127.") or addr in ("[::1]", "::1") or "%lo" in addr:
+            continue
+        if addrs is not None and addr.split("%")[0] not in LISTEN_ANY and addr.strip("[]") not in addrs:
             continue
         port = int(port)
         if port in IGNORE_PORTS or port in seen or port in skip:
@@ -813,8 +821,9 @@ def vm_ips(vms):
     return ips
 
 
-def vm_listening(vmid):
-    """Listening ports inside a VM through the QEMU guest agent (Linux guests); None if that doesn't work."""
+def vm_listening(vmid, ip=None):
+    """Listening ports inside a VM through the QEMU guest agent (Linux guests); None if that doesn't work.
+    Only ports that can answer at `ip` (bound to every address or to `ip`) count."""
     rc, out = ssh(f"qm guest exec {int(vmid)} --timeout 15 -- sh -c 'ss -ltnpH 2>/dev/null'", 30, stdout_only=True)
     if rc != 0:
         return None
@@ -824,7 +833,7 @@ def vm_listening(vmid):
         return None
     if r.get("exitcode") != 0 or "out-data" not in r:
         return None
-    return parse_listening(r["out-data"])
+    return parse_listening(r["out-data"], addrs={ip} if ip else None)
 
 
 def _probe(ip, port, timeout=1.5):
@@ -835,9 +844,93 @@ def _probe(ip, port, timeout=1.5):
         return False
 
 
-def discover_vm_services(vms):
+# ------------------------------------------------------------------ where a check runs from
+# The connector checks addresses on its own networks itself. A guest on a network the connector has no route to
+# (e.g. an isolated SDN zone like the club challenge VMs on 10.200.N.0/24, which only the Proxmox host routes) is
+# checked from the Proxmox host instead, in one batched SSH call, so it isn't reported down just because the
+# connector can't reach it.
+LOCAL_NETS = None
+
+
+def local_nets():
+    """The connector's own IPv4 networks (cached for the life of the process)."""
+    global LOCAL_NETS
+    if LOCAL_NETS is None:
+        import ipaddress
+        nets = []
+        try:
+            out = subprocess.run(["ip", "-4", "-o", "addr", "show"], capture_output=True, text=True, timeout=10).stdout
+            for m in re.finditer(r"inet (\d+\.\d+\.\d+\.\d+/\d+)", out):
+                n = ipaddress.ip_interface(m.group(1)).network
+                if not n.is_loopback:
+                    nets.append(n)
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            pass
+        LOCAL_NETS = nets
+    return LOCAL_NETS
+
+
+def via_host(ip):
+    """Should `ip` be checked from the Proxmox host? Yes when it is a private address outside the connector's own
+    networks (the connector's firewall only lets it reach its own subnet). Public addresses are checked here."""
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    nets = local_nets()
+    return bool(nets) and a.is_private and not any(a in n for n in nets)
+
+
+def host_probe(items, timeout=3):
+    """Check [(ip, port)] from the Proxmox host in one SSH call (port 0 = ping). Returns [(ok, ms)] in the same
+    order, or None when the host couldn't be asked (then nothing is known about these checks)."""
+    items = [(ip, int(port)) for ip, port in items]
+    if not items:
+        return []
+    parts = []
+    for i, (ip, port) in enumerate(items):
+        if not _ipv4(ip) or not 0 <= port < 65536:
+            parts.append(f"echo {i} 1 0")
+            continue
+        test = (f"ping -c1 -W{int(timeout)} {ip} >/dev/null 2>&1" if port == 0
+                else f"timeout {int(timeout)} bash -c '</dev/tcp/{ip}/{port}' 2>/dev/null")
+        parts.append(f"( t=$(date +%s%N); {test}; r=$?; echo {i} $r $(( ($(date +%s%N) - t) / 1000 )) ) &")
+    rc, out = ssh("\n".join(parts) + "\nwait", timeout * 2 + 30, stdout_only=True)
+    if rc != 0:
+        log(f"checks through the host failed: {out[-200:]}", "warn")
+        return None
+    res = {}
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) == 3 and all(x.lstrip("-").isdigit() for x in f):
+            res[int(f[0])] = (f[1] == "0", round(int(f[2]) / 1000, 1))
+    return [res.get(i, (False, None)) for i in range(len(items))]
+
+
+def probe_many(items):
+    """[(ip, port)] -> [bool]: does each answer (port 0 = ping)? From here, or from the host for an address only
+    the host can reach. Unknown (host unreachable) counts as no."""
+    out = [False] * len(items)
+    remote = [i for i, (ip, _) in enumerate(items) if via_host(ip)]
+    local = [i for i in range(len(items)) if i not in set(remote)]
+    if remote:
+        r = host_probe([items[i] for i in remote]) or [(False, None)] * len(remote)
+        for i, (ok, _) in zip(remote, r):
+            out[i] = ok
+    if local:
+        with ThreadPoolExecutor(max_workers=min(16, len(local))) as ex:
+            ok = list(ex.map(lambda i: _ping(items[i][0], 2)[0] if items[i][1] == 0 else _probe(*items[i]), local))
+        for i, v in zip(local, ok):
+            out[i] = v
+    return out
+
+
+def discover_vm_services(vms, known_up=()):
     """Services in running VMs: ping (only if the VM answers it: Windows doesn't by default) plus listening ports,
     from inside via the guest agent, or else the common ports in VM_PROBE_PORTS that answer from the LAN.
+    Ports found by the guest agent are kept only when they answer from where they'll be checked (a firewall inside
+    the VM can block them), unless they answered before (`known_up` keys, so a real outage still shows).
     Returns (services, booting): booting is True when a recently started VM showed nothing yet."""
     running = [v for v in vms if v.get("status") == "running"]
     if not running:
@@ -851,13 +944,12 @@ def discover_vm_services(vms):
             continue
         base = {"vmid": v["vmid"], "container": v["name"], "ip": ip, "guest": "vm"}
         here = []
-        if _ping(ip, 2)[0]:
+        ports = vm_listening(v["vmid"], ip) if v.get("guestAgent") else None
+        cand = [(p, VM_PROBE_PORTS[p]) for p in VM_PROBE_PORTS] if ports is None else ports
+        ok = probe_many([(ip, 0)] + [(ip, p) for p, _ in cand])
+        if ok[0]:
             here.append({**base, "key": f"{v['vmid']}:ping", "port": 0, "proc": "ping"})
-        ports = vm_listening(v["vmid"]) if v.get("guestAgent") else None
-        if ports is None:
-            with ThreadPoolExecutor(max_workers=len(VM_PROBE_PORTS)) as ex:
-                ok = list(ex.map(lambda p: _probe(ip, p), VM_PROBE_PORTS))
-            ports = [(p, VM_PROBE_PORTS[p]) for p, up in zip(VM_PROBE_PORTS, ok) if up]
+        ports = [(p, proc) for (p, proc), up in zip(cand, ok[1:]) if up or f"{v['vmid']}:{p}" in known_up]
         here += [{**base, "key": f"{v['vmid']}:{port}", "port": port, "proc": proc} for port, proc in ports]
         if not here and (v.get("uptime") or 0) < VM_BOOT_GRACE:
             booting = True
@@ -950,8 +1042,18 @@ def check_services(services):
             return {**sv, "ok": False, "ms": None, "err": str(e)[:80]}
     if not services:
         return []
+    remote = [sv for sv in services if via_host(sv.get("ip") or "")]
+    local = [sv for sv in services if not via_host(sv.get("ip") or "")]
     with ThreadPoolExecutor(max_workers=16) as ex:
-        return list(ex.map(one, services))
+        out = list(ex.map(one, local))
+    if remote:
+        r = host_probe([(sv["ip"], sv.get("port") or 0) for sv in remote])
+        if r is None:   # the host couldn't be asked: leave these out rather than call them down
+            return out
+        out += [{**sv, "ok": ok, "ms": ms if ok else None, "via": "host",
+                 **({} if ok else {"err": "no ping reply" if not sv.get("port") else "no answer (checked from the Proxmox host)"})}
+                for sv, (ok, ms) in zip(remote, r)]
+    return out
 
 
 def check_core():
