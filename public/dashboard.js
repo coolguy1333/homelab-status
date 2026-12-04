@@ -218,7 +218,7 @@ const Dash = (() => {
       if (r.host && r.host.unreachable) push('err', `${a.name} cannot reach Proxmox host ${r.host.ip}`, 'overview');
       const waiting = (r.pending || []).filter(p => !a.decisions[p.id]);
       if (waiting.length) push('warn', `${waiting.length} item${waiting.length > 1 ? 's' : ''} waiting for your approval on ${hostOf(a)}`, 'updates');
-      if (a.progress) push(progStale(a.progress) ? 'warn' : 'info', progStale(a.progress) ? `Update run on ${hostOf(a)} has not reported progress for a while` : `Updating on ${hostOf(a)}: ${a.progress.kind === 'run' ? `${a.progress.done}/${a.progress.total} containers · ` : ''}${progNow(a.progress)}`, 'updates');
+      if (a.progress) push(progStale(a.progress) ? 'warn' : 'info', progStale(a.progress) ? `Update run on ${hostOf(a)} has not reported progress for a while` : `Updating on ${a.progress.target === 'pbs' ? pbsNameOf(a) : hostOf(a)}: ${a.progress.kind === 'run' ? `${a.progress.done}/${a.progress.total} containers · ` : ''}${progNow(a.progress)}`, 'updates');
       if (r.host && r.host.rebootRequired) push('info', `${hostOf(a)} needs a reboot to finish updates`, 'updates');
       if (r.pbsHost && r.pbsHost.rebootRequired) push('info', `Backup server ${r.pbsHost.name} needs a reboot to finish updates`, 'updates');
       for (const s of (r.host && r.host.storage) || []) if (s.total && s.used / s.total >= 0.9) push('warn', `${hostOf(a)} storage ${s.name} is ${Math.round(s.used / s.total * 100)}% full`, 'overview');
@@ -253,7 +253,13 @@ const Dash = (() => {
       if (!bstale && (bs === 'missing' || bs === 'stale')) push('warn', `${c.name}: ${bs === 'missing' ? 'no backup yet' : `last backup ${ago(c.backup.last.t)}`}`, 'backups');
       if (c.maxdisk && c.disk / c.maxdisk >= 0.9) push('warn', `${c.name} disk is ${Math.round(c.disk / c.maxdisk * 100)}% full`, 'containers');
     }
-    for (const v of vms()) if (v.onboot && v.status !== 'running') push('err', `VM ${v.name} (${v.vmid}) on ${v.host} is ${v.status}`, 'containers');
+    for (const v of vms()) {
+      if (v.onboot && v.status !== 'running') push('err', `VM ${v.name} (${v.vmid}) on ${v.host} is ${v.status}`, 'containers');
+      const agentRep = (agents().find(x => x.name === v.agent) || {}).report || {};
+      const bstale = agentRep.backups && (agentRep.backups.backupStale || (agentRep.backups.unreachableStorage || []).length);
+      const bs = backupState(v);
+      if (!bstale && (bs === 'missing' || bs === 'stale')) push('warn', `VM ${v.name}: ${bs === 'missing' ? 'no backup yet' : `last backup ${ago(v.backup.last.t)}`}`, 'backups');
+    }
     const mDown = ((d && d.monitors) || []).filter(m => m.status === 'down');
     if (mDown.length) push('err', `${mDown.length} public site${mDown.length > 1 ? 's' : ''} down: ${mDown.slice(0, 3).map(m => m.name).join(', ')}${mDown.length > 3 ? '…' : ''}`, 'uptime');
     const sDown = services().filter(s => s.status === 'down' && !s.stale);
@@ -380,6 +386,7 @@ const Dash = (() => {
   const STEP = {
     'apt-update': ['refreshing package lists', 0.08], review: ['reviewing the updates', 0.2], snapshot: ['taking a snapshot', 0.3],
     install: ['installing', 0.45], reboot: ['rebooting', 0.75], health: ['checking services', 0.85], rollback: ['rolling back', 0.9], host: ['checking host updates', 0],
+    'pbs-wait': ['waiting for a running backup', 0.3],
   };
   const PROGRESS_STALE = 20 * 60e3;
   function progPct(p) {
@@ -388,8 +395,9 @@ const Dash = (() => {
     return Math.max(2, Math.min(p.step === 'host' ? 99 : 100, ((p.done + frac) / p.total) * 100));
   }
   const progMode = p => (p.mode === 'security' ? 'security updates only' : p.mode === 'selected' ? 'selected packages' : p.mode === 'full' ? 'all updates' : 'nightly rules');
-  const progNow = p => (p.step === 'host' ? 'checking the host for updates'
-    : p.current ? `${p.current.name} (${p.current.vmid}) — ${(STEP[p.step] || [p.step || 'starting'])[0]}${p.step === 'install' && p.what ? ` ${p.what}` : p.step === 'review' && p.pkgs ? ` (${p.pkgs} packages)` : ''}` : 'starting…');
+  const progNow = p => (p.step === 'host' ? (p.target === 'pbs' ? 'checking what is left' : 'checking the host for updates')
+    : p.current ? `${p.current.name}${p.current.vmid ? ` (${p.current.vmid})` : ''} — ${(STEP[p.step] || [p.step || 'starting'])[0]}${p.step === 'install' && p.what ? ` ${p.what}` : p.step === 'review' && p.pkgs ? ` (${p.pkgs} packages)` : ''}` : 'starting…');
+  const pbsNameOf = a => (a.report && a.report.pbsHost && a.report.pbsHost.name) || 'the backup server';
   const progStale = p => Date.now() - Math.max(p.u || 0, p.at || 0) > PROGRESS_STALE;
   function progressBar(p, { compact = false } = {}) {
     const pct = progPct(p), stale = progStale(p);
@@ -399,7 +407,8 @@ const Dash = (() => {
   function progressCard(a) {
     const p = a.progress;
     const stale = progStale(p);
-    const title = p.kind === 'run' ? `Update run on ${hostOf(a)}` : `Updating ${p.current ? p.current.name : 'a container'} on ${hostOf(a)}`;
+    const pbsName = pbsNameOf(a);
+    const title = p.kind === 'run' ? `Update run on ${hostOf(a)}` : p.target === 'pbs' ? `Updating backup server ${pbsName}` : `Updating ${p.current ? p.current.name : 'a container'} on ${hostOf(a)}`;
     const res = (p.results || []).slice().reverse();
     const resCls = r => (/ROLLED BACK|BROKEN|error|failed/i.test(r) ? 'pct-bad' : /held/i.test(r) ? 'pct-warn' : 'pct-good');
     return `<div class="card pad upd-progress" data-key="prog:${esc(a.name)}">
@@ -426,7 +435,7 @@ const Dash = (() => {
     const svcUp = svcs.filter(s => s.status === 'up').length;
     const upd = cs.reduce((n, c) => n + ((c.updates && c.updates.count) || 0), 0);
     const sec = cs.reduce((n, c) => n + ((c.updates && c.updates.security) || 0), 0);
-    const covered = cs.filter(c => c.backup && c.backup.covered);
+    const covered = [...cs, ...vs].filter(c => c.backup && c.backup.covered);
     const fresh = covered.filter(c => backupState(c) === 'ok').length;
     const ag = agents().filter(a => a.configured);
     const agOn = ag.filter(a => a.online).length;
@@ -438,7 +447,7 @@ const Dash = (() => {
       : `<div class="card attention ok"><span class="att-ok">✓</span><div><h3>Everything looks healthy</h3><p class="muted">All hosts reporting, containers running, backups fresh and sites up.</p></div></div>`;
 
     const kpis = `<div class="kpis">
-      ${kpi('Containers', `${running}<span class="kpi-of">/${cs.length}</span>`, `running${vs.length ? ` · VMs ${vs.filter(v => v.status === 'running').length}/${vs.length}` : ''}`,
+      ${kpi('Containers & VMs', `${running + vs.filter(v => v.status === 'running').length}<span class="kpi-of">/${cs.length + vs.length}</span>`, `running · ${cs.length} CT · ${vs.length} VM`,
     running < cs.filter(c => c.onboot).length || vs.some(v => v.onboot && v.status !== 'running') ? 'bad' : '', 'containers')}
       ${kpi('Public sites', `${monsUp}<span class="kpi-of">/${mons.length}</span>`, 'up', mons.some(m => m.status === 'down') ? 'bad' : '', 'uptime')}
       ${kpi('Internal services', `${svcUp}<span class="kpi-of">/${svcs.length}</span>`, 'answering', svcUp < svcs.length ? 'bad' : '', 'uptime')}
@@ -541,10 +550,24 @@ const Dash = (() => {
     const sub = [`Proxmox Backup Server · datastore ${p.datastore || '?'}`, p.reachable ? `answering (${p.ms} ms)` : 'NOT REACHABLE'];
     if (d && d.version) sub.push(`PBS ${d.version}`);
     if (d && d.uptime) sub.push(`up ${duration(d.uptime).split(' ').slice(0, 2).join(' ')}`);
+    // The agent that manages this server's packages (pbs_updates): its updates show here like a host's.
+    const ua = agents().find(a => a.report && a.report.pbsHost && a.report.pbsHost.name && (a.report.pbsHost.ip === p.server || a.report.pbsHost.name === p.storage));
+    const ph = ua ? ua.report.pbsHost : null;
+    const pu = (ph && ph.updates) || {};
+    const prog = ua && ua.progress && ua.progress.target === 'pbs' ? ua.progress : null;
+    const sch = ua ? ua.report.schedule || {} : {};
+    const pol = ua ? (ua.policy && ua.policy.pbs) || ph.policy || 'ask' : null;
     return `<div class="card host pbs">
       <div class="host-head">${dot(p.reachable ? 'up' : 'down')}<div><h3>${esc(p.storage)} <span class="muted">${esc(p.server || '')}</span></h3>
         <div class="muted ${p.reachable ? '' : 'pct-bad'}">${esc(sub.join(' · '))}</div></div>
-        <span class="pill">backup server</span></div>
+        ${ph && ph.rebootRequired ? '<span class="pill warn">reboot needed</span>' : ''}<span class="pill">backup server</span></div>
+      ${prog ? `<a class="host-prog" href="#updates"><div class="hp-k"><span class="spin"></span>Updating · ${Math.round(progPct(prog))}%</div>${progressBar(prog, { compact: true })}</a>` : ''}
+      ${ph ? `<div class="meta">
+        ${ph.version ? `<span>PBS <b>${esc(String(ph.version).split(' ')[0])}</b></span>` : ''}
+        ${ph.kernel ? `<span>Kernel <b>${esc(ph.kernel)}</b></span>` : ''}
+        <span>Updates waiting <b>${pu.count ?? '—'}</b>${pu.security ? ` <span class="pct-bad">(${pu.security} security)</span>` : ''}</span>
+        ${sch.updates ? `<span>Updates <b>nightly ${esc(sch.updates)} · ${pol === 'security' ? 'security only' : 'ask first'}</b></span>` : ''}
+      </div>` : ''}
       <div class="pbs-body">
         <div class="pbs-col">
           <div class="host-meters"><div class="kv"><span>${esc(p.datastore || 'Datastore')}</span>${meter(p.used, p.total)}</div></div>
@@ -594,7 +617,7 @@ const Dash = (() => {
         <div class="kv"><span>Memory</span>${meter(h.memory && h.memory.used, h.memory && h.memory.total)}</div>
         ${storage}
       </div>
-      ${a.progress ? `<a class="host-prog" href="#updates"><div class="hp-k"><span class="spin"></span>${a.progress.kind === 'run' ? 'Update run' : 'Updating'} · ${Math.round(progPct(a.progress))}%</div>${progressBar(a.progress, { compact: true })}</a>` : ''}
+      ${a.progress && a.progress.target !== 'pbs' ? `<a class="host-prog" href="#updates"><div class="hp-k"><span class="spin"></span>${a.progress.kind === 'run' ? 'Update run' : 'Updating'} · ${Math.round(progPct(a.progress))}%</div>${progressBar(a.progress, { compact: true })}</a>` : ''}
       <div class="chips">${chips}</div>
       <div class="meta">
         <span>PVE <b>${esc((h.pveVersion || '?').split('/')[0])}</b></span>
@@ -823,81 +846,59 @@ const Dash = (() => {
     return `<div class="seg" data-filter="${key}">${['', ...hosts].map(h => `<button class="${cur === h ? 'on' : ''}" data-val="${esc(h)}">${esc(h || 'All hosts')}</button>`).join('')}</div>`;
   }
 
+  // Containers and VMs share one table, the same columns and the same details. VMs are monitored only: they have
+  // no update, snapshot or power buttons (the agents never touch VMs), so their update columns stay empty.
+  const guestProblem = g => (g.onboot && g.status !== 'running')
+    || (g.type === 'vm' ? svcFor(g.agent, g.vmid).some(s => s.status === 'down' && !s.stale)
+      : ['missing', 'stale'].includes(backupState(g)) || (g.lastUpdate && ['failed', 'rolled-back'].includes(g.lastUpdate.result)));
+  function guests() {
+    return [...containers().map(c => ({ ...c, type: 'ct' })), ...vms().map(v => ({ ...v, type: 'vm' }))];
+  }
   function viewContainers() {
     const f = st.filters;
-    const vmTotal = vms().length;
-    let cs = containers();
-    if (f.host) cs = cs.filter(c => c.host === f.host);
-    if (f.status === 'running') cs = cs.filter(c => c.status === 'running');
-    if (f.status === 'problem') cs = cs.filter(c => (c.onboot && c.status !== 'running') || ['missing', 'stale'].includes(backupState(c)) || (c.lastUpdate && ['failed', 'rolled-back'].includes(c.lastUpdate.result)));
-    if (f.q) { const q = f.q.toLowerCase(); cs = cs.filter(c => `${c.name} ${c.vmid} ${c.host}`.toLowerCase().includes(q)); }
-    cs.sort((x, y) => x.host.localeCompare(y.host) || x.vmid - y.vmid);
-    const rows = cs.map(c => {
+    const all = guests();
+    const nCt = all.filter(g => g.type === 'ct').length, nVm = all.length - nCt;
+    let gs = all;
+    if (f.host) gs = gs.filter(g => g.host === f.host);
+    if (f.status === 'running') gs = gs.filter(g => g.status === 'running');
+    if (f.status === 'problem') gs = gs.filter(guestProblem);
+    if (f.q) { const q = f.q.toLowerCase(); gs = gs.filter(g => `${g.name} ${g.vmid} ${g.host} ${g.type === 'vm' ? 'vm' : 'ct container'}`.toLowerCase().includes(q)); }
+    gs.sort((x, y) => x.host.localeCompare(y.host) || x.vmid - y.vmid);
+    const none = '<span class="muted">—</span>';
+    const rows = gs.map(c => {
+      const vm = c.type === 'vm';
       const id = `${c.agent}:${c.vmid}`;
       const open = st.expanded.has(id);
       const running = c.status === 'running';
-      const sv = svcFor(c.agent, c.vmid);
+      // A VM's services found while it ran are dropped from the count once it is shut down (they aren't down).
+      const sv = svcFor(c.agent, c.vmid).filter(s => !vm || running || !s.stale);
       const svUp = sv.filter(s => s.status === 'up').length;
       const u = c.updates || {};
       const lu = c.lastUpdate;
       const age = backupAge(c);
+      const notUpd = '<span class="muted" title="VMs are monitored only: the agents never update them">n/a</span>';
       return `<tr class="crow${open ? ' open' : ''}" data-ct="${esc(id)}" tabindex="0">
         <td>${dot(running ? 'up' : c.onboot ? 'down' : '')}</td>
         <td class="num">${c.vmid}</td>
-        <td><b>${esc(c.name)}</b>${c.self ? ' <span class="muted">agent</span>' : ''}<span class="sub-host muted">${esc(c.host)} · ${c.vmid}</span></td>
+        <td><b>${esc(c.name)}</b>${vm ? '<span class="vm-tag">VM</span>' : ''}${c.self ? ' <span class="muted">agent</span>' : ''}<span class="sub-host muted">${esc(c.host)} · ${c.vmid}</span></td>
         <td>${esc(c.host)}</td>
         <td>${running ? cpuMeter(c.cpu) : `<span class="${c.onboot ? 'pct-bad' : 'muted'}">${esc(c.status)}</span>`}</td>
         <td>${running ? meter(c.mem, c.maxmem) : ''}</td>
-        <td>${meter(c.disk, c.maxdisk)}</td>
-        <td class="num">${sv.length ? `<span class="${svUp < sv.length ? 'pct-bad' : ''}">${svUp}/${sv.length}</span>` : '<span class="muted">—</span>'}</td>
-        <td class="num">${u.count == null ? '<span class="muted">—</span>' : u.count ? `${u.count}${u.security ? ` <span class="pct-bad">(${u.security}s)</span>` : ''}` : '<span class="pct-good">✓</span>'}</td>
+        <td>${!vm || c.disk ? meter(c.disk, c.maxdisk) : c.maxdisk ? `<span class="muted" title="Disk size (a VM's usage isn't visible from the host)">${bytes(c.maxdisk)}</span>` : none}</td>
+        <td class="num">${sv.length ? `<span class="${svUp < sv.length ? 'pct-bad' : ''}">${svUp}/${sv.length}</span>` : none}</td>
+        <td class="num">${vm ? notUpd : u.count == null ? none : u.count ? `${u.count}${u.security ? ` <span class="pct-bad">(${u.security}s)</span>` : ''}` : '<span class="pct-good">✓</span>'}</td>
         <td><span class="${ageCls(age)}">${age == null ? (c.backup && c.backup.covered ? 'none' : 'not backed up') : ago(c.backup.last.t)}</span></td>
-        <td>${lu ? `<span class="${lu.result === 'ok' ? 'pct-good' : lu.result === 'held' ? 'pct-warn' : 'pct-bad'}">${esc(lu.result)}</span> <span class="muted">${esc(ago(lu.t))}</span>` : '<span class="muted">—</span>'}</td>
-      </tr>${open ? `<tr class="cdetail"><td colspan="11">${containerDetail(c, sv)}</td></tr>` : ''}`;
+        <td>${vm ? notUpd : lu ? `<span class="${lu.result === 'ok' ? 'pct-good' : lu.result === 'held' ? 'pct-warn' : 'pct-bad'}">${esc(lu.result)}</span> <span class="muted">${esc(ago(lu.t))}</span>` : none}</td>
+      </tr>${open ? `<tr class="cdetail"><td colspan="11">${vm ? vmDetail(c, sv) : containerDetail(c, sv)}</td></tr>` : ''}`;
     }).join('');
-    return `${pageHead('Containers & VMs', `${cs.length} LXC container${cs.length === 1 ? '' : 's'}${vmTotal ? ` · ${vmTotal} VM${vmTotal === 1 ? '' : 's'}` : ''} · click a row for details`)}
+    return `${pageHead('Containers & VMs', `${nCt} LXC container${nCt === 1 ? '' : 's'} · ${nVm} VM${nVm === 1 ? '' : 's'} · click a row for details`)}
       <div class="toolbar">${hostFilter('host')}
         <div class="seg" data-filter="status">${[['', 'All'], ['running', 'Running'], ['problem', 'Problems']].map(([v, l]) => `<button class="${f.status === v ? 'on' : ''}" data-val="${v}">${l}</button>`).join('')}</div>
         <input type="search" class="search" data-filter-input="q" placeholder="Search containers and VMs…" value="${esc(f.q)}">
       </div>
       <div class="card table-card"><div class="table-wrap"><table class="ctable ct-containers">
         <thead><tr><th></th><th>ID</th><th>Name</th><th>Host</th><th>CPU</th><th>Memory</th><th>Disk</th><th>Services</th><th>Updates</th><th>Last backup</th><th>Last update</th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="11" class="muted">No containers match.</td></tr>'}</tbody></table></div></div>
-      ${vmTotal ? vmTable(f) : ''}`;
-  }
-
-  // VMs: monitored only. No updates, snapshots or power buttons (the agents never touch VMs).
-  function vmTable(f) {
-    let vs = vms();
-    if (f.host) vs = vs.filter(v => v.host === f.host);
-    if (f.status === 'running') vs = vs.filter(v => v.status === 'running');
-    if (f.status === 'problem') vs = vs.filter(v => (v.onboot && v.status !== 'running') || svcFor(v.agent, v.vmid).some(s => s.status === 'down' && !s.stale));
-    if (f.q) { const q = f.q.toLowerCase(); vs = vs.filter(v => `${v.name} ${v.vmid} ${v.host} vm`.toLowerCase().includes(q)); }
-    vs.sort((x, y) => x.host.localeCompare(y.host) || (y.status === 'running') - (x.status === 'running') || x.vmid - y.vmid);
-    const rows = vs.map(v => {
-      const id = `${v.agent}:${v.vmid}`;
-      const open = st.expanded.has(id);
-      const running = v.status === 'running';
-      const sv = svcFor(v.agent, v.vmid).filter(s => running || !s.stale);
-      const svUp = sv.filter(s => s.status === 'up').length;
-      const age = backupAge(v);
-      return `<tr class="crow${open ? ' open' : ''}" data-ct="${esc(id)}" tabindex="0">
-        <td>${dot(running ? 'up' : v.onboot ? 'down' : '')}</td>
-        <td class="num">${v.vmid}</td>
-        <td><b>${esc(v.name)}</b><span class="sub-host muted">${esc(v.host)} · ${v.vmid}</span></td>
-        <td>${esc(v.host)}</td>
-        <td>${running ? cpuMeter(v.cpu) : `<span class="${v.onboot ? 'pct-bad' : 'muted'}">${esc(v.status)}</span>`}</td>
-        <td>${running ? meter(v.mem, v.maxmem) : ''}</td>
-        <td class="num">${v.maxdisk ? bytes(v.maxdisk) : '<span class="muted">—</span>'}</td>
-        <td>${running && v.uptime ? esc(duration(v.uptime).split(' ').slice(0, 2).join(' ')) : '<span class="muted">—</span>'}</td>
-        <td class="num">${sv.length ? `<span class="${svUp < sv.length ? 'pct-bad' : ''}">${svUp}/${sv.length}</span>` : '<span class="muted">—</span>'}</td>
-        <td><span class="${age == null ? 'muted' : ageCls(age)}">${age == null ? (v.backup && v.backup.covered ? 'none' : 'not backed up') : ago(v.backup.last.t)}</span></td>
-      </tr>${open ? `<tr class="cdetail"><td colspan="10">${vmDetail(v, sv)}</td></tr>` : ''}`;
-    }).join('');
-    return `<h3 class="sec-title">Virtual machines <span class="muted">· monitored only, never updated</span></h3>
-      <div class="card table-card"><div class="table-wrap"><table class="ctable ct-vms">
-        <thead><tr><th></th><th>ID</th><th>Name</th><th>Host</th><th>CPU</th><th>Memory</th><th>Disk</th><th>Uptime</th><th>Services</th><th>Last backup</th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="10" class="muted">No VMs match.</td></tr>'}</tbody></table></div></div>`;
+        <tbody>${rows || '<tr><td colspan="11" class="muted">No containers or VMs match.</td></tr>'}</tbody></table></div></div>`;
   }
 
   function vmDetail(v, sv) {
@@ -923,6 +924,8 @@ const Dash = (() => {
           <div><span>vCPUs</span><b>${v.cpus ?? '—'}</b></div>
           <div><span>Memory</span><b>${v.maxmem ? bytes(v.maxmem) : '—'}</b></div>
           <div><span>Guest agent</span><b>${v.guestAgent ? 'on' : 'off'}</b></div>
+          <div><span>Uptime</span><b>${running && v.uptime ? esc(duration(v.uptime).split(' ').slice(0, 2).join(' ')) : '—'}</b></div>
+          <div><span>Disk size</span><b>${v.maxdisk ? bytes(v.maxdisk) : '—'}</b></div>
         </div></div>
     </div>
     <div class="cd-actions">
@@ -992,6 +995,14 @@ const Dash = (() => {
     }).join('')}</ul>`;
   }
 
+  // Kept logs of finished update runs: a host's own runs, or (which = 'pbs') the backup server's.
+  function updateLogs(a, which) {
+    const list = (a.runs || []).filter(r => (r.target === 'pbs') === (which === 'pbs'));
+    if (!list.length) return '';
+    return details(`${which === 'pbs' ? 'pbsrl' : 'rl'}:${a.name}`, `Update logs (${list.length})`, `<ul class="events run-list">${list.map(r => `<li><time>${esc(fmtDate(r.t))}</time>${runTag(r.level)}<span>${esc(r.title)}${r.kind === 'run' ? ` · ${r.done}/${r.total}` : ''}${r.end && r.t ? ` · ${esc(duration((r.end - r.t) / 1000))}` : ''}${r.summary ? ` <span class="muted">— ${esc(r.summary)}</span>` : ''}
+          ${r.lines ? `<button class="linkbtn" data-runlog="${esc(r.id)}" data-agent="${esc(a.name)}">View log</button>` : ''}</span></li>`).join('')}</ul>`);
+  }
+
   // ------------------------------------------------------------ Updates
   function viewUpdates() {
     const ag = agents().filter(a => a.report);
@@ -1043,13 +1054,13 @@ const Dash = (() => {
         <div class="cd-actions"><button class="btn small" data-act="update-all" data-agent="${esc(a.name)}" data-name="${esc(hostOf(a))}">⟳ Run the nightly update now</button>
           <button class="btn small" data-act="update-all-security" data-agent="${esc(a.name)}" data-name="${esc(hostOf(a))}" ${ctSec ? '' : 'title="No container reports security updates right now"'}>⛨ Security updates only${ctSec ? ` (${ctSec})` : ''}</button></div>
         ${actionLog(a.name, null)}
-        ${(a.runs || []).length ? details(`rl:${a.name}`, `Update logs (${a.runs.length})`, `<ul class="events run-list">${a.runs.map(r => `<li><time>${esc(fmtDate(r.t))}</time>${runTag(r.level)}<span>${esc(r.title)}${r.kind === 'run' ? ` · ${r.done}/${r.total}` : ''}${r.end && r.t ? ` · ${esc(duration((r.end - r.t) / 1000))}` : ''}${r.summary ? ` <span class="muted">— ${esc(r.summary)}</span>` : ''}
-          ${r.lines ? `<button class="linkbtn" data-runlog="${esc(r.id)}" data-agent="${esc(a.name)}">View log</button>` : ''}</span></li>`).join('')}</ul>`) : ''}
+        ${updateLogs(a, 'host')}
         ${runs.length ? details(`runs:${a.name}`, `Run history (${runs.length})`, `<ul class="events">${runs.slice().reverse().map(u => `<li><time>${esc(fmtDate(u.t))}</time>${levelTag(u.level)}<span><pre class="inline">${esc(u.summary)}</pre></span></li>`).join('')}</ul>`) : ''}
       </div>`;
     }).join('');
 
-    // The backup server's own packages (one agent manages them, "pbs_updates" in its config): same card as a host.
+    // The backup server's own packages (one agent manages them, "pbs_updates" in its config): same card as a host,
+    // with the same live progress, update logs and run history.
     const pbsCards = ag.filter(a => a.report.pbsHost && a.report.pbsHost.name).map(a => {
       const ph = a.report.pbsHost;
       const pu = ph.updates || {};
@@ -1079,6 +1090,7 @@ const Dash = (() => {
           <span>Checked <b>${pu.checkedAt ? esc(ago(pu.checkedAt)) : 'tonight'}</b></span>
         </div>
         ${actionLog(a.name, null, { pbs: true })}
+        ${updateLogs(a, 'pbs')}
         ${runs.length ? details(`pbsruns:${a.name}`, `Run history (${runs.length})`, `<ul class="events">${runs.slice().reverse().map(u => `<li><time>${esc(fmtDate(u.t))}</time>${levelTag(u.level)}<span><pre class="inline">${esc(u.summary)}</pre></span></li>`).join('')}</ul>`) : ''}
       </div>`;
     }).join('');
@@ -1118,7 +1130,7 @@ const Dash = (() => {
 
   // ------------------------------------------------------------ Backups
   function viewBackups() {
-    const cs = containers();
+    const cs = guests();
     const covered = cs.filter(c => c.backup && c.backup.covered);
     const fresh = covered.filter(c => backupState(c) === 'ok').length;
     const uncovered = cs.filter(c => !(c.backup && c.backup.covered));
@@ -1136,10 +1148,10 @@ const Dash = (() => {
     const total = cs.reduce((n, c) => n + ((c.backup && c.backup.size) || 0), 0);
 
     const kpis = `<div class="kpis">
-      ${kpi('Fresh backups', `${fresh}<span class="kpi-of">/${covered.length}</span>`, 'containers backed up in the last 26 h', fresh < covered.length ? 'warn' : '')}
-      ${kpi('Not covered', uncovered.length, uncovered.length ? esc(uncovered.map(c => (cs.filter(x => x.name === c.name).length > 1 ? `${c.name} (${c.host})` : c.name)).join(', ')) : 'every container is in a job', uncovered.length ? 'warn' : '')}
+      ${kpi('Fresh backups', `${fresh}<span class="kpi-of">/${covered.length}</span>`, 'containers and VMs backed up in the last 26 h', fresh < covered.length ? 'warn' : '')}
+      ${kpi('Not covered', uncovered.length, uncovered.length ? esc(uncovered.map(c => (cs.filter(x => x.name === c.name).length > 1 ? `${c.name} (${c.host})` : c.name)).join(', ')) : 'every container and VM is in a job', uncovered.length ? 'warn' : '')}
       ${kpi('Failed runs (24 h)', failed24, failed24 ? 'see runs below' : 'all good', failed24 ? 'bad' : '')}
-      ${kpi('Container backups', bytes(total), 'total size kept (all versions)')}
+      ${kpi('Guest backups', bytes(total), 'containers and VMs, total size kept (all versions)')}
       ${[...bstore.values()].map(s => kpi(`Storage ${s.name}`, `${Math.round(s.used / s.total * 100)}%`, `${bytes(s.used)} of ${bytes(s.total)}`, s.used / s.total > 0.9 ? 'bad' : s.used / s.total > 0.75 ? 'warn' : '')).join('')}
     </div>`;
 
@@ -1151,12 +1163,12 @@ const Dash = (() => {
       const b = c.backup || {};
       const age = backupAge(c);
       const snaps = (c.snapshots || []).length;
-      return `<tr><td>${dot(c.status === 'running' ? 'up' : 'down')}<b>${esc(c.name)}</b> <span class="muted">${c.vmid}</span><span class="sub-host muted">${esc(c.host)}</span></td><td>${esc(c.host)}</td>
+      return `<tr><td>${dot(c.status === 'running' ? 'up' : c.type === 'vm' && !c.onboot ? '' : 'down')}<b>${esc(c.name)}</b>${c.type === 'vm' ? '<span class="vm-tag">VM</span>' : ''} <span class="muted">${c.vmid}</span><span class="sub-host muted">${esc(c.host)}</span></td><td>${esc(c.host)}</td>
         <td>${b.covered ? '<span class="pct-good">yes</span>' : '<span class="pct-bad">no</span>'}</td>
         <td><span class="${ageCls(age)}">${b.last ? esc(ago(b.last.t)) : 'never'}</span></td>
         <td class="num">${b.last && b.last.size ? bytes(b.last.size) : '—'}</td>
         <td>${b.last ? (b.last.verified === 'ok' ? '<span class="pct-good">ok</span>' : `<span class="${b.last.verified === 'failed' ? 'pct-bad' : 'muted'}">${esc(b.last.verified || 'not yet')}</span>`) : ''}</td>
-        <td class="num">${b.count || 0}</td><td class="num">${snaps || '<span class="muted">0</span>'}</td></tr>`;
+        <td class="num">${b.count || 0}</td><td class="num">${c.type === 'vm' ? '<span class="muted" title="The agents never snapshot VMs">n/a</span>' : snaps || '<span class="muted">0</span>'}</td></tr>`;
     }).join('');
 
     const taskRows = tasks.slice(0, 30).map(t => `<li><time>${esc(fmtDate(t.t))}</time>${{ ok: tag('up', 'ok'), running: tag('restart', 'running'), warn: tag('restart', 'warning') }[runState(t)] || tag('down', 'failed')}
@@ -1164,13 +1176,13 @@ const Dash = (() => {
 
     const servers = pbsServers();
     const offline = [...new Set(agents().flatMap(a => (a.report && a.report.backups && a.report.backups.unreachableStorage) || []))];
-    return `${pageHead('Backups', 'Proxmox backup jobs, what each container has on the backup storage, and recent runs. Agent snapshots clean themselves up: update snapshots keep the newest 2, fix snapshots go after 7 days, dashboard snapshots after 30. Snapshots you make in Proxmox are never touched.')}
+    return `${pageHead('Backups', 'Proxmox backup jobs, what each container and VM has on the backup storage, and recent runs. Agent snapshots clean themselves up: update snapshots keep the newest 2, fix snapshots go after 7 days, dashboard snapshots after 30. Snapshots you make in Proxmox are never touched.')}
       ${offline.length ? `<div class="card attention"><ul class="att-list"><li class="att err"><span class="att-ico">●</span><span>Backup storage ${esc(offline.join(', '))} is unreachable right now. Backups can't run, and the figures below are the last known ones.</span></li></ul></div>` : ''}
       ${kpis}
       ${servers.length ? `<div class="hosts">${servers.map(pbsCard).join('')}</div>` : ''}
-      <h3 class="sec-title">Containers</h3>
+      <h3 class="sec-title">Containers & VMs</h3>
       <div class="card table-card"><div class="table-wrap"><table class="ctable ct-backups">
-        <thead><tr><th>Container</th><th>Host</th><th>In a job</th><th>Last backup</th><th>Size</th><th>Verified</th><th>Kept</th><th>Snapshots</th></tr></thead>
+        <thead><tr><th>Guest</th><th>Host</th><th>In a job</th><th>Last backup</th><th>Size</th><th>Verified</th><th>Kept</th><th>Snapshots</th></tr></thead>
         <tbody>${rows || '<tr><td colspan="8" class="muted">No data yet.</td></tr>'}</tbody></table></div></div>
       <h3 class="sec-title">Backup jobs</h3>
       <div class="card table-card"><div class="table-wrap"><table class="ctable ct-jobs">
@@ -1572,7 +1584,7 @@ const Dash = (() => {
   }
 
   function runRows(list) {
-    return list.map(({ a, r }) => `<tr><td>${esc(fmtDate(r.t))}</td><td>${esc(hostOf(a))}</td><td class="wrap"><b>${esc(r.title)}</b>${r.summary ? `<div class="muted small">${esc(r.summary)}</div>` : ''}</td>
+    return list.map(({ a, r }) => `<tr><td>${esc(fmtDate(r.t))}</td><td>${esc(r.target === 'pbs' ? pbsNameOf(a) : hostOf(a))}</td><td class="wrap"><b>${esc(r.title)}</b>${r.summary ? `<div class="muted small">${esc(r.summary)}</div>` : ''}</td>
       <td>${runTag(r.level)}</td><td class="num">${r.kind === 'run' ? `${r.done}/${r.total}` : ''}</td><td class="num">${r.end && r.t ? esc(duration((r.end - r.t) / 1000)) : '—'}</td>
       <td class="row-actions">${r.lines ? `<button class="btn small" data-runlog="${esc(r.id)}" data-agent="${esc(a.name)}">View log</button>` : '<span class="muted small">not kept</span>'}</td></tr>`).join('');
   }
