@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.24.0](https://github.com/coolguy1333/homelab-status/compare/v2.23.1...v2.24.0) (2026-12-04)
+
+
+### Features
+
+* monitor Proxmox VMs alongside containers ([0c9253f](https://github.com/coolguy1333/homelab-status/commit/0c9253f82056a302cd7ca1505669d1dde770a674))
+* monitor Proxmox VMs alongside containers (agent 1.19.0) ([5db45a7](https://github.com/coolguy1333/homelab-status/commit/5db45a7f7157283391a003b4658ec6f29bf80ccd))
+* show VMs like containers and give the backup server the same update logs ([53ff1d1](https://github.com/coolguy1333/homelab-status/commit/53ff1d18cb51888fd2a6efd1fe081babe384fd27))
+* show VMs like containers and give the backup server the same update logs (agent 1.20.0) ([9906fab](https://github.com/coolguy1333/homelab-status/commit/9906fab572db7cb2222690f32210832776376a25))
+
 ## [2.23.1](https://github.com/coolguy1333/homelab-status/compare/v2.23.0...v2.23.1) (2026-11-30)
 
 
