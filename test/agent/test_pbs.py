@@ -98,9 +98,24 @@ class PbsInstallTest(unittest.TestCase):
     def test_inside_the_nightly_run_it_logs_into_that_run(self):
         hl, st, cmds = load()
         st["progress"] = {"id": "abc123", "kind": "run", "log": []}
+        hl.OWN_RUN = "abc123"   # this process drives the nightly run
         hl.pbs_install("security", "the nightly run")
         self.assertNotIn("runLogs", st, "no separate run: the nightly run owns the progress record")
         self.assertEqual(st["progress"]["id"], "abc123")
+
+    def test_left_over_progress_of_a_killed_run_is_replaced(self):
+        hl, st, cmds = load()
+        st["progress"] = {"id": "dead00", "kind": "run", "log": []}   # OWN_RUN is None: not ours
+        hl.pbs_install("full", "owner")
+        self.assertEqual(st["runLogs"][-1]["target"], "pbs")
+        self.assertIsNone(st["progress"])
+
+    def test_failure_raises_one_alert_not_two(self):
+        hl, st, cmds = load()
+        hl.pbs_ssh = lambda cmd, timeout=120: (255, "No route to host")
+        with self.assertRaises(RuntimeError):
+            hl.pbs_install("full", "owner")
+        self.assertFalse(any("Backup server:" in m for _, m in hl.events), "the caller reports the exception")
 
     def test_selected_installs_only_the_approved_packages(self):
         hl, st, cmds = load()
