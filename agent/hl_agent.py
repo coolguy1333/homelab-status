@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.20.0"
+VERSION = "1.20.1"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -384,7 +384,9 @@ def collect_vms(node):
     """Virtual machines on this host. They are monitored only (status, uptime, resources, backups and services):
     the agent never updates, snapshots, starts or stops them."""
     qemu = ssh_json(f"pvesh get /nodes/{node}/qemu --output-format json")
-    rc, out = ssh("grep -HE '^(onboot|agent|net[0-9]+):' /etc/pve/qemu-server/*.conf 2>/dev/null; true")
+    # Only the current config: a file's [snapshot] and [PENDING] sections come after the first "[" line.
+    rc, out = ssh("awk 'FNR==1{s=0} /^\\[/{s=1} !s && /^(onboot|agent|net[0-9]+):/{print FILENAME\":\"$0}' "
+                  "/etc/pve/qemu-server/*.conf 2>/dev/null; true")
     conf = parse_vm_conf(out)
     vms = []
     for v in qemu:
@@ -427,7 +429,8 @@ def discovery(s, containers, force=False, vms=()):
         return d
     services = discover_services(containers)
     try:
-        vm_services, booting = discover_vm_services(vms)
+        note_vm_up(s, s.get("serviceChecks") or [])
+        vm_services, booting = discover_vm_services(vms, set(s.get("vmSeenUp") or {}))
     except Exception as e:
         log(f"VM discovery failed: {e}")
         vm_services, booting = [], False
@@ -713,8 +716,13 @@ def discover_services(containers):
     return found
 
 
-def parse_listening(ss_out, skip=()):
-    """[(port, process)] from `ss -ltnpH`: TCP ports reachable from outside (not loopback-only), first one per port."""
+LISTEN_ANY = ("0.0.0.0", "*", "[::]", "::")
+
+
+def parse_listening(ss_out, skip=(), addrs=None):
+    """[(port, process)] from `ss -ltnpH`: TCP ports reachable from outside (not loopback-only), first one per port.
+    With `addrs` (the guest's own IPs) only ports bound to every address or to one of those count: a port bound to
+    another interface (e.g. tailscaled on the Tailscale address) can't be reached at the guest's LAN address."""
     out, seen = [], set()
     for line in ss_out.splitlines():
         parts = line.split()
@@ -722,6 +730,8 @@ def parse_listening(ss_out, skip=()):
             continue
         addr, _, port = parts[3].rpartition(":")
         if not port.isdigit() or addr.startswith("127.") or addr in ("[::1]", "::1") or "%lo" in addr:
+            continue
+        if addrs is not None and addr.split("%")[0] not in LISTEN_ANY and addr.strip("[]") not in addrs:
             continue
         port = int(port)
         if port in IGNORE_PORTS or port in seen or port in skip:
@@ -739,7 +749,7 @@ VM_BOOT_GRACE = 600  # s: a VM up for less than this that shows nothing yet is l
 
 
 def _ipv4(x):
-    return bool(re.match(r"^\d+\.\d+\.\d+\.\d+$", x or "")) and not x.startswith(("127.", "169.254."))
+    return bool(re.fullmatch(r"[0-9]{1,3}(\.[0-9]{1,3}){3}", x or "")) and not x.startswith(("127.", "169.254."))
 
 
 def vm_agent_ip(vmid, macs):
@@ -774,7 +784,7 @@ def bridge_sweep_cmd(addr_out):
     neighbour table learns VMs the host has never talked to, then prints that table. Pings only: read-only."""
     import ipaddress
     targets = []
-    for m in re.finditer(r"^\d+:\s+(vmbr\S*)\s+inet (\d+\.\d+\.\d+\.\d+/\d+)", addr_out, re.M):
+    for m in re.finditer(r"^\d+:\s+(\S+)\s+inet (\d+\.\d+\.\d+\.\d+/\d+)", addr_out, re.M):
         net = ipaddress.ip_interface(m.group(2)).network
         if net.prefixlen >= 24 and not net.is_loopback:
             targets += [str(h) for h in net.hosts()]
@@ -800,7 +810,8 @@ def vm_ips(vms):
         rc, out = ssh("ip -4 neigh show", 20, stdout_only=True)
         neigh = parse_neigh(out if rc == 0 else "")
         if any(not any(m in neigh for m in v["macs"]) for v in need):
-            rc, addrs = ssh("ip -4 -o addr show", 20, stdout_only=True)
+            # Linux bridges only: vmbr* and SDN vnets (e.g. the challenge zone's ch001), not uplinks or tunnels.
+            rc, addrs = ssh("ip -4 -o addr show type bridge", 20, stdout_only=True)
             cmd = bridge_sweep_cmd(addrs) if rc == 0 else None
             if cmd:
                 rc, out = ssh(cmd, 60, stdout_only=True)
@@ -813,8 +824,9 @@ def vm_ips(vms):
     return ips
 
 
-def vm_listening(vmid):
-    """Listening ports inside a VM through the QEMU guest agent (Linux guests); None if that doesn't work."""
+def vm_listening(vmid, ip=None):
+    """Listening ports inside a VM through the QEMU guest agent (Linux guests); None if that doesn't work.
+    Only ports that can answer at `ip` (bound to every address or to `ip`) count."""
     rc, out = ssh(f"qm guest exec {int(vmid)} --timeout 15 -- sh -c 'ss -ltnpH 2>/dev/null'", 30, stdout_only=True)
     if rc != 0:
         return None
@@ -824,7 +836,7 @@ def vm_listening(vmid):
         return None
     if r.get("exitcode") != 0 or "out-data" not in r:
         return None
-    return parse_listening(r["out-data"])
+    return parse_listening(r["out-data"], addrs={ip} if ip else None)
 
 
 def _probe(ip, port, timeout=1.5):
@@ -835,34 +847,140 @@ def _probe(ip, port, timeout=1.5):
         return False
 
 
-def discover_vm_services(vms):
+# ------------------------------------------------------------------ where a check runs from
+# The connector checks addresses on its own networks itself. A guest on a network the connector has no route to
+# (e.g. an isolated SDN zone like the club challenge VMs on 10.200.N.0/24, which only the Proxmox host routes) is
+# checked from the Proxmox host instead, in one batched SSH call, so it isn't reported down just because the
+# connector can't reach it.
+LOCAL_NETS = None
+LOCAL_NETS_AT = 0.0
+
+
+def local_nets():
+    """The connector's own IPv4 networks (looked up again every 10 minutes; a failed lookup isn't kept)."""
+    global LOCAL_NETS, LOCAL_NETS_AT
+    if LOCAL_NETS is None or (LOCAL_NETS_AT and time.time() - LOCAL_NETS_AT > 600):
+        import ipaddress
+        nets = []
+        try:
+            out = subprocess.run(["ip", "-4", "-o", "addr", "show"], capture_output=True, text=True, timeout=10).stdout
+            for m in re.finditer(r"inet (\d+\.\d+\.\d+\.\d+/\d+)", out):
+                n = ipaddress.ip_interface(m.group(1)).network
+                if not n.is_loopback:
+                    nets.append(n)
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            pass
+        if nets:
+            LOCAL_NETS, LOCAL_NETS_AT = nets, time.time()
+        return nets
+    return LOCAL_NETS
+
+
+def via_host(ip):
+    """Should `ip` be checked from the Proxmox host? Yes when it is a private address outside the connector's own
+    networks (the connector's firewall only lets it reach its own subnet). Public addresses are checked here."""
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    nets = local_nets()
+    return bool(nets) and a.is_private and not any(a in n for n in nets)
+
+
+def host_probe(items, timeout=3):
+    """Check [(ip, port)] from the Proxmox host in one SSH call (port 0 = ping). Returns [(ok, ms)] in the same
+    order, or None when the host couldn't be asked (then nothing is known about these checks)."""
+    items = [(ip, int(port)) for ip, port in items]
+    if not items:
+        return []
+    parts = []
+    for i, (ip, port) in enumerate(items):
+        if not _ipv4(ip) or not 0 <= port < 65536:
+            parts.append(f"echo {i} 1 0")
+            continue
+        test = (f"ping -c1 -W{int(timeout)} {ip} >/dev/null 2>&1" if port == 0
+                else f"timeout {int(timeout)} bash -c '</dev/tcp/{ip}/{port}' 2>/dev/null")
+        parts.append(f"( t=$(date +%s%N); {test}; r=$?; echo {i} $r $(( ($(date +%s%N) - t) / 1000 )) ) &")
+    rc, out = ssh("\n".join(parts) + "\nwait", timeout * 2 + 30, stdout_only=True)
+    if rc != 0:
+        log(f"checks through the host failed: {out[-200:]}", "warn")
+        return None
+    res = {}
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) == 3 and all(x.lstrip("-").isdigit() for x in f):
+            res[int(f[0])] = (f[1] == "0", round(int(f[2]) / 1000, 1))
+    return [res.get(i, (False, None)) for i in range(len(items))]
+
+
+def probe_many(items):
+    """[(ip, port)] -> [bool]: does each answer (port 0 = ping)? From here, or from the host for an address only
+    the host can reach. Unknown (host unreachable) counts as no."""
+    out = [False] * len(items)
+    remote = [i for i, (ip, _) in enumerate(items) if via_host(ip)]
+    local = [i for i in range(len(items)) if i not in set(remote)]
+    if remote:
+        r = host_probe([items[i] for i in remote]) or [(False, None)] * len(remote)
+        for i, (ok, _) in zip(remote, r):
+            out[i] = ok
+    if local:
+        with ThreadPoolExecutor(max_workers=min(16, len(local))) as ex:
+            ok = list(ex.map(lambda i: _ping(items[i][0], 2)[0] if items[i][1] == 0 else _probe(*items[i]), local))
+        for i, v in zip(local, ok):
+            out[i] = v
+    return out
+
+
+def discover_vm_services(vms, known_up=()):
     """Services in running VMs: ping (only if the VM answers it: Windows doesn't by default) plus listening ports,
-    from inside via the guest agent, or else the common ports in VM_PROBE_PORTS that answer from the LAN.
-    Returns (services, booting): booting is True when a recently started VM showed nothing yet."""
+    from inside via the guest agent, or else the common ports in VM_PROBE_PORTS that answer.
+    A port (or ping) is kept when it answers now from where it will be checked, or when it has answered in the
+    last week (`known_up` keys, so a real outage stays visible). A port that never answered (blocked by a firewall
+    inside the VM, or bound to another interface) isn't monitored, so it can't show as down forever.
+    All the probes go out in one batch. Returns (services, booting): booting is True when a recently started VM
+    showed nothing yet."""
     running = [v for v in vms if v.get("status") == "running"]
     if not running:
         return [], False
     ips = vm_ips(running)
-    found, booting = [], False
+    plan, booting = [], False
     for v in running:
         ip = ips.get(v["vmid"])
         if not ip:
             booting = booting or (v.get("uptime") or 0) < VM_BOOT_GRACE
             continue
+        ports = vm_listening(v["vmid"], ip) if v.get("guestAgent") else None
+        cand = [(0, "ping")] + ([(p, VM_PROBE_PORTS[p]) for p in VM_PROBE_PORTS] if ports is None else ports)
+        plan.append((v, ip, cand))
+    ok = probe_many([(ip, p) for _, ip, cand in plan for p, _ in cand])
+    found, i = [], 0
+    for v, ip, cand in plan:
         base = {"vmid": v["vmid"], "container": v["name"], "ip": ip, "guest": "vm"}
         here = []
-        if _ping(ip, 2)[0]:
-            here.append({**base, "key": f"{v['vmid']}:ping", "port": 0, "proc": "ping"})
-        ports = vm_listening(v["vmid"]) if v.get("guestAgent") else None
-        if ports is None:
-            with ThreadPoolExecutor(max_workers=len(VM_PROBE_PORTS)) as ex:
-                ok = list(ex.map(lambda p: _probe(ip, p), VM_PROBE_PORTS))
-            ports = [(p, VM_PROBE_PORTS[p]) for p, up in zip(VM_PROBE_PORTS, ok) if up]
-        here += [{**base, "key": f"{v['vmid']}:{port}", "port": port, "proc": proc} for port, proc in ports]
+        for port, proc in cand:
+            key = f"{v['vmid']}:{'ping' if port == 0 else port}"
+            if ok[i] or key in known_up:
+                here.append({**base, "key": key, "port": port, "proc": proc})
+            i += 1
         if not here and (v.get("uptime") or 0) < VM_BOOT_GRACE:
             booting = True
         found += here
     return found, booting
+
+
+VM_SEEN_UP_DAYS = 7
+
+
+def note_vm_up(s, results):
+    """Remember when each VM check last answered (state vmSeenUp), so discovery keeps a check that is down now."""
+    seen = s.setdefault("vmSeenUp", {})
+    now = now_ms()
+    for r in results:
+        if r.get("guest") == "vm" and r.get("ok") and r.get("key"):
+            seen[r["key"]] = now
+    for k in [k for k, t in seen.items() if now - t > VM_SEEN_UP_DAYS * 86400e3]:
+        del seen[k]
 
 
 WEBMANAGER_SITES_PY = r"""
@@ -950,8 +1068,18 @@ def check_services(services):
             return {**sv, "ok": False, "ms": None, "err": str(e)[:80]}
     if not services:
         return []
+    remote = [sv for sv in services if via_host(sv.get("ip") or "")]
+    local = [sv for sv in services if not via_host(sv.get("ip") or "")]
     with ThreadPoolExecutor(max_workers=16) as ex:
-        return list(ex.map(one, services))
+        out = list(ex.map(one, local))
+    if remote:
+        r = host_probe([(sv["ip"], sv.get("port") or 0) for sv in remote])
+        if r is None:   # the host couldn't be asked: leave these out rather than call them down
+            return out
+        out += [{**sv, "ok": ok, "ms": ms if ok else None, "via": "host",
+                 **({} if ok else {"err": "no ping reply" if not sv.get("port") else "no answer (checked from the Proxmox host)"})}
+                for sv, (ok, ms) in zip(remote, r)]
+    return out
 
 
 def check_core():
@@ -1124,6 +1252,7 @@ def fast_checks():
     now = now_ms()
     with state() as s:
         s["serviceChecks"], s["coreChecks"], s["checksAt"] = results, core, now
+        note_vm_up(s, results)
     data = json.dumps({"checks": {"t": now, "services": results, "core": core}, "wait": 0}).encode()
     for url in CFG["site_urls"]:
         req = urllib.request.Request(url.rstrip("/") + "/api/agent/sync", data=data, method="POST", headers={
@@ -2357,6 +2486,11 @@ def check_pbs_updates():
             s["pending"].pop(k)
         if pkgs:
             pid = "pbs-update-" + hashlib.sha1(json.dumps([(p['name'], p['new']) for p in pkgs]).encode()).hexdigest()[:8]
+            handled = s.get("handled") or {}
+            while pid in handled:
+                # An approval of this same list was already used (the install was held or failed): the dashboard
+                # needs a new id to ask again, or the old decision would stick to it. Stable between checks.
+                pid += "-r" + str(handled[pid])[-6:]
             add_pending(s, {"id": pid, "kind": "pbs-update",
                             "packages": [{k: p[k] for k in ("name", "old", "new", "security")} for p in pkgs[:600]],
                             "summary": f"Update backup server {name} ({len(pkgs)} package(s), {sum(p['security'] for p in pkgs)} security)",
@@ -2388,12 +2522,15 @@ def pbs_install(mode, by, only=None):
         raise RuntimeError('this agent does not manage the backup server\'s updates ("pbs_updates" is off)')
     started = now_ms()
     with state() as s:
-        own = not s.get("progress")
+        # Inside the nightly run (this process drives its progress record) the lines go into that run's log.
+        # Any other progress record was left behind by a killed run (the caller holds UPDATE_LOCK): replace it.
+        p = s.get("progress")
+        own = not p or not OWN_RUN or p.get("id") != OWN_RUN
         name = (s.get("pbsHost") or {}).get("name") or (CFG.get("pbs") or {}).get("name") or "backup server"
     if own:
         progress_start("pbs", mode, [name], f"Backup server update: {name}" + (" (security only)" if mode == "security" else ""),
                        target="pbs")
-    level, summary, pick, log_out = "error", "crashed", [], ""
+    level, summary, pick, log_out, failed = "error", "crashed", [], "", False
     try:
         progress("apt-update", f"{name}: refreshing package lists", current={"vmid": None, "name": name})
         rc, out = pbs_ssh("apt-get update -q 2>&1 | tail -5; apt list --upgradable 2>/dev/null", 900)
@@ -2446,6 +2583,7 @@ def pbs_install(mode, by, only=None):
     except Exception as e:
         level, summary = "error", f"Backup server update failed: {e}"
         plog(summary, "error")
+        failed = True
         raise
     finally:
         with state() as s:
@@ -2454,9 +2592,12 @@ def pbs_install(mode, by, only=None):
                          "summary": summary + ("\n" + "\n".join(f"{p['name']} {p['old']} -> {p['new']}" for p in pick[:100]) if pick else "")
                                     + (f"\n\n--- apt ---\n{log_out.strip()[-3000:]}" if log_out.strip() else "")})
             del runs[:-20]
-            event(level, f"Backup server: {summary}", s)
+            if not failed:   # an exception is reported once, by the caller
+                event(level, f"Backup server: {summary}", s)
         if own:
             progress_end(level=level, summary=summary)
+        else:
+            progress(current=None, what=None, push=False)
     return summary
 
 
@@ -2525,7 +2666,7 @@ def cmd_update(mode=None):
             progress_end(summary="; ".join(r for r in results if re.search(r"ROLLED BACK|BROKEN|error|failed|held", r))[:400]
                          or f"{len(targets)} container(s) checked")
         bad = [r for r in results if "ROLLED BACK" in r or "BROKEN" in r or "error" in r or "failed" in r]
-        held = [r for r in results if "held" in r]
+        held = [r for r in results if "held" in r.lower()]
         summary = (("Security-only run: " if mode == "security" else "") + f"{len(targets)} container(s) checked in {round((now_ms() - started) / 60000)} min" +
                    (f"; {len(bad)} problem(s)" if bad else "") + (f"; {len(held)} with updates held" if held else ""))
         with state() as s:
