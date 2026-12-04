@@ -384,7 +384,9 @@ def collect_vms(node):
     """Virtual machines on this host. They are monitored only (status, uptime, resources, backups and services):
     the agent never updates, snapshots, starts or stops them."""
     qemu = ssh_json(f"pvesh get /nodes/{node}/qemu --output-format json")
-    rc, out = ssh("grep -HE '^(onboot|agent|net[0-9]+):' /etc/pve/qemu-server/*.conf 2>/dev/null; true")
+    # Only the current config: a file's [snapshot] and [PENDING] sections come after the first "[" line.
+    rc, out = ssh("awk 'FNR==1{s=0} /^\\[/{s=1} !s && /^(onboot|agent|net[0-9]+):/{print FILENAME\":\"$0}' "
+                  "/etc/pve/qemu-server/*.conf 2>/dev/null; true")
     conf = parse_vm_conf(out)
     vms = []
     for v in qemu:
@@ -427,8 +429,8 @@ def discovery(s, containers, force=False, vms=()):
         return d
     services = discover_services(containers)
     try:
-        known_up = {r.get("key") for r in (s.get("serviceChecks") or []) if r.get("guest") == "vm" and r.get("ok")}
-        vm_services, booting = discover_vm_services(vms, known_up)
+        note_vm_up(s, s.get("serviceChecks") or [])
+        vm_services, booting = discover_vm_services(vms, set(s.get("vmSeenUp") or {}))
     except Exception as e:
         log(f"VM discovery failed: {e}")
         vm_services, booting = [], False
@@ -747,7 +749,7 @@ VM_BOOT_GRACE = 600  # s: a VM up for less than this that shows nothing yet is l
 
 
 def _ipv4(x):
-    return bool(re.match(r"^\d+\.\d+\.\d+\.\d+$", x or "")) and not x.startswith(("127.", "169.254."))
+    return bool(re.fullmatch(r"[0-9]{1,3}(\.[0-9]{1,3}){3}", x or "")) and not x.startswith(("127.", "169.254."))
 
 
 def vm_agent_ip(vmid, macs):
@@ -782,7 +784,7 @@ def bridge_sweep_cmd(addr_out):
     neighbour table learns VMs the host has never talked to, then prints that table. Pings only: read-only."""
     import ipaddress
     targets = []
-    for m in re.finditer(r"^\d+:\s+(vmbr\S*)\s+inet (\d+\.\d+\.\d+\.\d+/\d+)", addr_out, re.M):
+    for m in re.finditer(r"^\d+:\s+(\S+)\s+inet (\d+\.\d+\.\d+\.\d+/\d+)", addr_out, re.M):
         net = ipaddress.ip_interface(m.group(2)).network
         if net.prefixlen >= 24 and not net.is_loopback:
             targets += [str(h) for h in net.hosts()]
@@ -808,7 +810,8 @@ def vm_ips(vms):
         rc, out = ssh("ip -4 neigh show", 20, stdout_only=True)
         neigh = parse_neigh(out if rc == 0 else "")
         if any(not any(m in neigh for m in v["macs"]) for v in need):
-            rc, addrs = ssh("ip -4 -o addr show", 20, stdout_only=True)
+            # Linux bridges only: vmbr* and SDN vnets (e.g. the challenge zone's ch001), not uplinks or tunnels.
+            rc, addrs = ssh("ip -4 -o addr show type bridge", 20, stdout_only=True)
             cmd = bridge_sweep_cmd(addrs) if rc == 0 else None
             if cmd:
                 rc, out = ssh(cmd, 60, stdout_only=True)
@@ -850,12 +853,13 @@ def _probe(ip, port, timeout=1.5):
 # checked from the Proxmox host instead, in one batched SSH call, so it isn't reported down just because the
 # connector can't reach it.
 LOCAL_NETS = None
+LOCAL_NETS_AT = 0.0
 
 
 def local_nets():
-    """The connector's own IPv4 networks (cached for the life of the process)."""
-    global LOCAL_NETS
-    if LOCAL_NETS is None:
+    """The connector's own IPv4 networks (looked up again every 10 minutes; a failed lookup isn't kept)."""
+    global LOCAL_NETS, LOCAL_NETS_AT
+    if LOCAL_NETS is None or (LOCAL_NETS_AT and time.time() - LOCAL_NETS_AT > 600):
         import ipaddress
         nets = []
         try:
@@ -866,7 +870,9 @@ def local_nets():
                     nets.append(n)
         except (OSError, subprocess.TimeoutExpired, ValueError):
             pass
-        LOCAL_NETS = nets
+        if nets:
+            LOCAL_NETS, LOCAL_NETS_AT = nets, time.time()
+        return nets
     return LOCAL_NETS
 
 
@@ -928,33 +934,53 @@ def probe_many(items):
 
 def discover_vm_services(vms, known_up=()):
     """Services in running VMs: ping (only if the VM answers it: Windows doesn't by default) plus listening ports,
-    from inside via the guest agent, or else the common ports in VM_PROBE_PORTS that answer from the LAN.
-    Ports found by the guest agent are kept only when they answer from where they'll be checked (a firewall inside
-    the VM can block them), unless they answered before (`known_up` keys, so a real outage still shows).
-    Returns (services, booting): booting is True when a recently started VM showed nothing yet."""
+    from inside via the guest agent, or else the common ports in VM_PROBE_PORTS that answer.
+    A port (or ping) is kept when it answers now from where it will be checked, or when it has answered in the
+    last week (`known_up` keys, so a real outage stays visible). A port that never answered (blocked by a firewall
+    inside the VM, or bound to another interface) isn't monitored, so it can't show as down forever.
+    All the probes go out in one batch. Returns (services, booting): booting is True when a recently started VM
+    showed nothing yet."""
     running = [v for v in vms if v.get("status") == "running"]
     if not running:
         return [], False
     ips = vm_ips(running)
-    found, booting = [], False
+    plan, booting = [], False
     for v in running:
         ip = ips.get(v["vmid"])
         if not ip:
             booting = booting or (v.get("uptime") or 0) < VM_BOOT_GRACE
             continue
+        ports = vm_listening(v["vmid"], ip) if v.get("guestAgent") else None
+        cand = [(0, "ping")] + ([(p, VM_PROBE_PORTS[p]) for p in VM_PROBE_PORTS] if ports is None else ports)
+        plan.append((v, ip, cand))
+    ok = probe_many([(ip, p) for _, ip, cand in plan for p, _ in cand])
+    found, i = [], 0
+    for v, ip, cand in plan:
         base = {"vmid": v["vmid"], "container": v["name"], "ip": ip, "guest": "vm"}
         here = []
-        ports = vm_listening(v["vmid"], ip) if v.get("guestAgent") else None
-        cand = [(p, VM_PROBE_PORTS[p]) for p in VM_PROBE_PORTS] if ports is None else ports
-        ok = probe_many([(ip, 0)] + [(ip, p) for p, _ in cand])
-        if ok[0]:
-            here.append({**base, "key": f"{v['vmid']}:ping", "port": 0, "proc": "ping"})
-        ports = [(p, proc) for (p, proc), up in zip(cand, ok[1:]) if up or f"{v['vmid']}:{p}" in known_up]
-        here += [{**base, "key": f"{v['vmid']}:{port}", "port": port, "proc": proc} for port, proc in ports]
+        for port, proc in cand:
+            key = f"{v['vmid']}:{'ping' if port == 0 else port}"
+            if ok[i] or key in known_up:
+                here.append({**base, "key": key, "port": port, "proc": proc})
+            i += 1
         if not here and (v.get("uptime") or 0) < VM_BOOT_GRACE:
             booting = True
         found += here
     return found, booting
+
+
+VM_SEEN_UP_DAYS = 7
+
+
+def note_vm_up(s, results):
+    """Remember when each VM check last answered (state vmSeenUp), so discovery keeps a check that is down now."""
+    seen = s.setdefault("vmSeenUp", {})
+    now = now_ms()
+    for r in results:
+        if r.get("guest") == "vm" and r.get("ok") and r.get("key"):
+            seen[r["key"]] = now
+    for k in [k for k, t in seen.items() if now - t > VM_SEEN_UP_DAYS * 86400e3]:
+        del seen[k]
 
 
 WEBMANAGER_SITES_PY = r"""
@@ -1226,6 +1252,7 @@ def fast_checks():
     now = now_ms()
     with state() as s:
         s["serviceChecks"], s["coreChecks"], s["checksAt"] = results, core, now
+        note_vm_up(s, results)
     data = json.dumps({"checks": {"t": now, "services": results, "core": core}, "wait": 0}).encode()
     for url in CFG["site_urls"]:
         req = urllib.request.Request(url.rstrip("/") + "/api/agent/sync", data=data, method="POST", headers={
@@ -2459,6 +2486,11 @@ def check_pbs_updates():
             s["pending"].pop(k)
         if pkgs:
             pid = "pbs-update-" + hashlib.sha1(json.dumps([(p['name'], p['new']) for p in pkgs]).encode()).hexdigest()[:8]
+            handled = s.get("handled") or {}
+            while pid in handled:
+                # An approval of this same list was already used (the install was held or failed): the dashboard
+                # needs a new id to ask again, or the old decision would stick to it. Stable between checks.
+                pid += "-r" + str(handled[pid])[-6:]
             add_pending(s, {"id": pid, "kind": "pbs-update",
                             "packages": [{k: p[k] for k in ("name", "old", "new", "security")} for p in pkgs[:600]],
                             "summary": f"Update backup server {name} ({len(pkgs)} package(s), {sum(p['security'] for p in pkgs)} security)",
@@ -2490,12 +2522,15 @@ def pbs_install(mode, by, only=None):
         raise RuntimeError('this agent does not manage the backup server\'s updates ("pbs_updates" is off)')
     started = now_ms()
     with state() as s:
-        own = not s.get("progress")
+        # Inside the nightly run (this process drives its progress record) the lines go into that run's log.
+        # Any other progress record was left behind by a killed run (the caller holds UPDATE_LOCK): replace it.
+        p = s.get("progress")
+        own = not p or not OWN_RUN or p.get("id") != OWN_RUN
         name = (s.get("pbsHost") or {}).get("name") or (CFG.get("pbs") or {}).get("name") or "backup server"
     if own:
         progress_start("pbs", mode, [name], f"Backup server update: {name}" + (" (security only)" if mode == "security" else ""),
                        target="pbs")
-    level, summary, pick, log_out = "error", "crashed", [], ""
+    level, summary, pick, log_out, failed = "error", "crashed", [], "", False
     try:
         progress("apt-update", f"{name}: refreshing package lists", current={"vmid": None, "name": name})
         rc, out = pbs_ssh("apt-get update -q 2>&1 | tail -5; apt list --upgradable 2>/dev/null", 900)
@@ -2548,6 +2583,7 @@ def pbs_install(mode, by, only=None):
     except Exception as e:
         level, summary = "error", f"Backup server update failed: {e}"
         plog(summary, "error")
+        failed = True
         raise
     finally:
         with state() as s:
@@ -2556,9 +2592,12 @@ def pbs_install(mode, by, only=None):
                          "summary": summary + ("\n" + "\n".join(f"{p['name']} {p['old']} -> {p['new']}" for p in pick[:100]) if pick else "")
                                     + (f"\n\n--- apt ---\n{log_out.strip()[-3000:]}" if log_out.strip() else "")})
             del runs[:-20]
-            event(level, f"Backup server: {summary}", s)
+            if not failed:   # an exception is reported once, by the caller
+                event(level, f"Backup server: {summary}", s)
         if own:
             progress_end(level=level, summary=summary)
+        else:
+            progress(current=None, what=None, push=False)
     return summary
 
 
@@ -2627,7 +2666,7 @@ def cmd_update(mode=None):
             progress_end(summary="; ".join(r for r in results if re.search(r"ROLLED BACK|BROKEN|error|failed|held", r))[:400]
                          or f"{len(targets)} container(s) checked")
         bad = [r for r in results if "ROLLED BACK" in r or "BROKEN" in r or "error" in r or "failed" in r]
-        held = [r for r in results if "held" in r]
+        held = [r for r in results if "held" in r.lower()]
         summary = (("Security-only run: " if mode == "security" else "") + f"{len(targets)} container(s) checked in {round((now_ms() - started) / 60000)} min" +
                    (f"; {len(bad)} problem(s)" if bad else "") + (f"; {len(held)} with updates held" if held else ""))
         with state() as s:

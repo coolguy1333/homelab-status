@@ -116,5 +116,64 @@ class Discovery(unittest.TestCase):
         self.assertFalse(booting)
 
 
+class Review(unittest.TestCase):
+    def test_vm_conf_ignores_snapshot_sections(self):
+        hl = load()
+        sent = []
+        hl.ssh = lambda cmd, timeout=120, stdout_only=False, host=None: (sent.append(cmd), (0, ""))[1]
+        hl.ssh_json = lambda cmd, timeout=60: []
+        hl.collect_vms("HELP")
+        self.assertTrue(any(c.startswith("awk ") and "/^\\[/{s=1}" in c for c in sent), sent)
+
+    def test_failed_network_lookup_isnt_cached(self):
+        hl = load()
+        hl.LOCAL_NETS = None
+        real = hl.subprocess.run
+        hl.subprocess.run = lambda *a, **k: (_ for _ in ()).throw(OSError("no ip"))
+        try:
+            self.assertEqual(hl.local_nets(), [])
+            self.assertIsNone(hl.LOCAL_NETS)
+        finally:
+            hl.subprocess.run = real
+
+    def test_ipv4_is_strict(self):
+        hl = load()
+        self.assertTrue(hl._ipv4("10.200.1.5"))
+        self.assertFalse(hl._ipv4("10.200.1.5\n"))
+        self.assertFalse(hl._ipv4("10.200.1.5; reboot"))
+
+    def test_seen_up_keeps_a_down_check_through_rediscovery(self):
+        hl = load()
+        st = {"serviceChecks": [{"key": "902:22", "guest": "vm", "ok": True}]}
+        hl.note_vm_up(st, st["serviceChecks"])
+        hl.vm_ips = lambda vms: {902: "10.200.1.12"}
+        hl.vm_listening = lambda vmid, ip=None: [(22, "sshd")]
+        hl.probe_many = lambda items: [False] * len(items)      # the VM's network is broken now
+        vms = [{"vmid": 902, "name": "dc-chris", "status": "running", "guestAgent": True, "uptime": 9999}]
+        found, _ = hl.discover_vm_services(vms, set(st["vmSeenUp"]))
+        self.assertEqual([f["key"] for f in found], ["902:22"])
+
+    def test_reapproval_after_a_held_install_gets_a_new_id(self):
+        import contextlib
+        hl = load()
+        st = {"pending": {}, "handled": {}, "pbsHost": {"name": "HOLY"}}
+        @contextlib.contextmanager
+        def fake_state():
+            yield st
+        hl.state = fake_state
+        hl.pbs_host_status = lambda s: s["pbsHost"]
+        hl.pbs_ssh = lambda cmd, timeout=120: (0, "Listing...\nopenssl/stable-security 3.0.1 amd64 [upgradable from: 3.0.0]\n")
+        hl.check_pbs_updates()
+        first = next(iter(st["pending"]))
+        st["handled"][first] = 1733350000123
+        st["pending"].clear()
+        hl.check_pbs_updates()
+        again = [k for k, v in st["pending"].items() if v["kind"] == "pbs-update"]
+        self.assertEqual(len(again), 1)
+        self.assertNotEqual(again[0], first)
+        hl.check_pbs_updates()
+        self.assertEqual([k for k, v in st["pending"].items() if v["kind"] == "pbs-update"], again, "stable id")
+
+
 if __name__ == "__main__":
     unittest.main()
