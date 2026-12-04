@@ -27,6 +27,7 @@ def load(busy_checks=0, policy=None):
     hl.CFG = {"name": "connector1", "pbs_updates": True, "pbs": {"server": "192.168.10.245"}}
     hl.log = hl.plog = lambda *a, **k: None
     hl.progress = lambda *a, **k: None
+    hl.sync_now = lambda *a, **k: None
     hl.events = []
     hl.event = lambda level, msg, s=None: hl.events.append((level, msg))
     hl.time = types.SimpleNamespace(time=lambda: 0, sleep=lambda s: None, strftime=lambda *a: "20261128")
@@ -82,6 +83,43 @@ class PbsInstallTest(unittest.TestCase):
         self.assertTrue(out.startswith("Held"))
         self.assertFalse(any("dist-upgrade" in c for c in cmds))
         self.assertEqual(st["pbsRuns"][-1]["level"], "warn")
+
+    def test_dashboard_install_keeps_a_run_log_for_the_backup_server_card(self):
+        hl, st, cmds = load()
+        out = hl.pbs_install("full", "owner")
+        self.assertIsNone(st["progress"], "the progress bar is cleared afterwards")
+        run = st["runLogs"][-1]
+        self.assertEqual(run["target"], "pbs")
+        self.assertEqual(run["kind"], "pbs")
+        self.assertEqual(run["title"], "Backup server update: HOLY")
+        self.assertEqual(run["summary"], out)
+        self.assertEqual(run["level"], "info")
+
+    def test_inside_the_nightly_run_it_logs_into_that_run(self):
+        hl, st, cmds = load()
+        st["progress"] = {"id": "abc123", "kind": "run", "log": []}
+        hl.pbs_install("security", "the nightly run")
+        self.assertNotIn("runLogs", st, "no separate run: the nightly run owns the progress record")
+        self.assertEqual(st["progress"]["id"], "abc123")
+
+    def test_selected_installs_only_the_approved_packages(self):
+        hl, st, cmds = load()
+        out = hl.pbs_install("selected", "owner", only=["proxmox-backup-server"])
+        apt = [c for c in cmds if "--only-upgrade" in c]
+        self.assertEqual(len(apt), 1)
+        self.assertIn("proxmox-backup-server", apt[0])
+        self.assertNotIn("openssl", apt[0])
+        self.assertIn("1 selected update(s) installed", out)
+
+    def test_failure_is_logged_and_raised(self):
+        hl, st, cmds = load()
+        def boom(cmd, timeout=120):
+            return 255, "ssh: connect to host 192.168.10.245 port 22: No route to host"
+        hl.pbs_ssh = boom
+        with self.assertRaises(RuntimeError):
+            hl.pbs_install("full", "owner")
+        self.assertEqual(st["runLogs"][-1]["level"], "error")
+        self.assertEqual(st["pbsRuns"][-1]["level"], "error")
 
     def test_not_the_owner_refuses(self):
         hl, st, cmds = load()
@@ -146,6 +184,7 @@ class PbsApprovalLockTest(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
         hl.UPDATE_LOCK = os.path.join(tmp, ".update.lock")
+        hl.cmd_report = lambda *a, **k: None
         st["pending"]["p1"] = {"id": "p1", "kind": "pbs-update", "status": "approved"}
         with open(hl.UPDATE_LOCK, "w") as nightly:      # the nightly run holds the lock
             fcntl.flock(nightly, fcntl.LOCK_EX)
