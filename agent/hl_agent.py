@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.19.0"
+VERSION = "1.20.0"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -2007,16 +2007,19 @@ def _plog(p, msg, level="info"):
     p["log"] = p["log"][-RUN_LOG_MAX:]
 
 
-def progress_start(kind, mode, targets, title=""):
-    """Begin a progress record (with its own log) for an update: kind run = every container, single = one."""
+def progress_start(kind, mode, targets, title="", target=None):
+    """Begin a progress record (with its own log) for an update: kind run = every container, single = one,
+    pbs = the backup server (target "pbs": its run log shows on the backup server's card, not the host's)."""
     global OWN_RUN
     if DRY:
         return
     OWN_RUN = secrets.token_hex(6)
     with state() as s:
         s["progress"] = {"id": OWN_RUN, "kind": kind, "mode": mode, "title": title, "total": len(targets), "done": 0,
-                         "startedAt": now_ms(), "u": now_ms(), "current": None, "step": None, "results": [], "log": []}
-        _plog(s["progress"], f"{title or 'Update'} started ({mode}, {len(targets)} container(s))")
+                         "startedAt": now_ms(), "u": now_ms(), "current": None, "step": None, "results": [], "log": [],
+                         **({"target": target} if target else {})}
+        _plog(s["progress"], f"{title or 'Update'} started ({mode}" +
+              (")" if target == "pbs" else f", {len(targets)} container(s))"))
     log(f"{title or 'update'} started", "info")
     sync_now()
 
@@ -2090,7 +2093,8 @@ def progress_end(level=None, summary=""):
         runs = (s.get("runLogs") or [])[-9:]
         runs.append({"id": p.get("id"), "t": p.get("startedAt"), "end": now_ms(), "kind": p.get("kind"), "mode": p.get("mode"),
                      "title": p.get("title") or "Update", "level": lvl, "summary": (summary or "")[:500],
-                     "done": p.get("done"), "total": p.get("total"), "log": lines[-RUN_LOG_MAX:]})
+                     "done": p.get("done"), "total": p.get("total"), "log": lines[-RUN_LOG_MAX:],
+                     **({"target": p["target"]} if p.get("target") else {})})
         s["runLogs"] = runs
     OWN_RUN = None
     sync_now()
@@ -2372,55 +2376,88 @@ def check_pbs_updates():
 PBS_WAIT_MAX = 60   # x 30 s: how long an update waits for a running backup or restore on the backup server
 
 
-def pbs_install(mode, by):
-    """Install the backup server's updates now: mode "full" (apt full-upgrade) or "security" (security packages only).
-    Asked for on the dashboard (the click is the approval) or, with the backup server's nightly setting on "security",
-    by the nightly run. Waits (at most 30 min) for a running backup or restore so the update can't break it. Never
-    reboots: a needed reboot still waits for approval. Returns a one-line summary; the run is kept in pbsRuns."""
+def pbs_install(mode, by, only=None):
+    """Install the backup server's updates now: mode "full" (apt full-upgrade), "security" (security packages only)
+    or "selected" (the package names in `only`, from an approval). Asked for on the dashboard (the click is the
+    approval), by an approval, or, with the backup server's nightly setting on "security", by the nightly run.
+    Waits (at most 30 min) for a running backup or restore so the update can't break it. Never reboots: a needed
+    reboot still waits for approval. Like a host's update it shows a live progress bar and keeps its full log
+    (runLogs, target "pbs"); when the nightly run calls it, its lines go into that run's log instead.
+    Returns a one-line summary; the run is also kept in pbsRuns. The caller holds UPDATE_LOCK."""
     if not pbs_owner():
         raise RuntimeError('this agent does not manage the backup server\'s updates ("pbs_updates" is off)')
     started = now_ms()
-    rc, out = pbs_ssh("apt-get update -q >/dev/null 2>&1; apt list --upgradable 2>/dev/null", 900)
-    if rc != 0 and "Listing" not in out:
-        raise RuntimeError(f"apt on the backup server failed: {out[-200:]}")
-    pkgs = parse_upgradable(out)
-    pick = pkgs if mode == "full" else [p for p in pkgs if p["security"]]
-    what = "security update(s)" if mode == "security" else "update(s)"
-    level, log_out = "info", ""
-    if not pick:
-        summary = f"No {what} for the backup server."
-    else:
-        waited = 0
-        while waited < PBS_WAIT_MAX and pbs_ssh(PBS_BUSY, 60)[0] == 0:
-            if waited == 0:
-                event("info", "Backup server update: a backup or restore is running, waiting for it to finish (at most 30 min)")
-            waited += 1
-            time.sleep(30)
-        if waited >= PBS_WAIT_MAX:
-            level, summary = "warn", f"Held: a backup or restore was still running after 30 min, so {len(pick)} {what} were not installed."
-        else:
-            event("info", f"Installing {len(pick)} {what} on the backup server (requested by {by})")
-            if mode == "full":
-                rc, log_out = pbs_ssh(f"{APT_ENV} apt-get {APT_OPTS} dist-upgrade 2>&1 | tail -40", 3600)
-            else:
-                names = " ".join(shlex.quote(p["name"]) for p in pick)
-                rc, log_out = pbs_ssh(f"{APT_ENV} apt-get {APT_OPTS} install --only-upgrade {names} 2>&1 | tail -40", 3600)
-            ok = rc == 0 and "E: " not in log_out
-            level = "info" if ok else "error"
-            summary = (f"{len(pick)} {what} installed on the backup server" if ok
-                       else f"Installing {len(pick)} {what} on the backup server failed: "
-                            f"{log_out.strip().splitlines()[-1][:200] if log_out.strip() else 'no output'}")
-    n = check_pbs_updates()   # refreshes the count, the pending approval and the "reboot needed" flag
     with state() as s:
-        reboot = bool((s.get("pbsHost") or {}).get("rebootRequired"))
+        own = not s.get("progress")
+        name = (s.get("pbsHost") or {}).get("name") or (CFG.get("pbs") or {}).get("name") or "backup server"
+    if own:
+        progress_start("pbs", mode, [name], f"Backup server update: {name}" + (" (security only)" if mode == "security" else ""),
+                       target="pbs")
+    level, summary, pick, log_out = "error", "crashed", [], ""
+    try:
+        progress("apt-update", f"{name}: refreshing package lists", current={"vmid": None, "name": name})
+        rc, out = pbs_ssh("apt-get update -q 2>&1 | tail -5; apt list --upgradable 2>/dev/null", 900)
+        if rc != 0 and "Listing" not in out:
+            raise RuntimeError(f"apt on the backup server failed: {out[-200:]}")
+        pkgs = parse_upgradable(out)
+        pick = (pkgs if mode == "full" else [p for p in pkgs if p["security"]] if mode == "security"
+                else [p for p in pkgs if p["name"] in set(only or [])])
+        what = "security update(s)" if mode == "security" else "selected update(s)" if mode == "selected" else "update(s)"
+        plog(f"{name}: {len(pkgs)} update(s) available, {sum(p['security'] for p in pkgs)} security" +
+             (f"; installing {len(pick)}: " + ", ".join(p["name"] for p in pick[:25]) + (" …" if len(pick) > 25 else "")
+              if pick else ""))
+        level = "info"
+        if not pick:
+            summary = f"No {what} for the backup server."
+        else:
+            waited = 0
+            while waited < PBS_WAIT_MAX and pbs_ssh(PBS_BUSY, 60)[0] == 0:
+                if waited == 0:
+                    event("info", "Backup server update: a backup or restore is running, waiting for it to finish (at most 30 min)")
+                    progress("pbs-wait", "A backup or restore is running on the backup server: waiting for it (at most 30 min)",
+                             level="warn")
+                else:
+                    progress("pbs-wait", push=waited % 10 == 0)   # keeps the bar from looking stuck
+                waited += 1
+                time.sleep(30)
+            if waited >= PBS_WAIT_MAX:
+                level, summary = "warn", f"Held: a backup or restore was still running after 30 min, so {len(pick)} {what} were not installed."
+            else:
+                event("info", f"Installing {len(pick)} {what} on the backup server (requested by {by})")
+                progress("install", f"{name}: installing {len(pick)} {what}", what=f"{len(pick)} package(s)")
+                if mode == "full":
+                    rc, log_out = pbs_ssh(f"{APT_ENV} apt-get {APT_OPTS} dist-upgrade 2>&1 | tail -200", 3600)
+                else:
+                    names = " ".join(shlex.quote(p["name"]) for p in pick)
+                    rc, log_out = pbs_ssh(f"{APT_ENV} apt-get {APT_OPTS} install --only-upgrade {names} 2>&1 | tail -200", 3600)
+                ok = rc == 0 and "E: " not in log_out
+                plog(log_out.strip() or "(no apt output)", "info" if ok else "error")
+                level = "info" if ok else "error"
+                summary = (f"{len(pick)} {what} installed on the backup server" if ok
+                           else f"Installing {len(pick)} {what} on the backup server failed: "
+                                f"{log_out.strip().splitlines()[-1][:200] if log_out.strip() else 'no output'}")
+        progress("host", f"{name}: checking what is left")
+        n = check_pbs_updates()   # refreshes the count, the pending approval and the "reboot needed" flag
+        with state() as s:
+            reboot = bool((s.get("pbsHost") or {}).get("rebootRequired"))
         tail = f"; {n} update(s) left" + ("; reboot needed (waiting for approval)" if reboot else "")
-        runs = s.setdefault("pbsRuns", [])
-        runs.append({"t": now_ms(), "level": level, "mode": mode, "by": by, "min": round((now_ms() - started) / 60000),
-                     "summary": summary + tail + ("\n" + "\n".join(f"{p['name']} {p['old']} -> {p['new']}" for p in pick[:100]) if pick else "")
-                                + (f"\n\n--- apt ---\n{log_out.strip()[-3000:]}" if log_out.strip() else "")})
-        del runs[:-20]
-        event(level, f"Backup server: {summary}{tail}", s)
-    return summary + tail
+        summary += tail
+        plog(summary, level)
+    except Exception as e:
+        level, summary = "error", f"Backup server update failed: {e}"
+        plog(summary, "error")
+        raise
+    finally:
+        with state() as s:
+            runs = s.setdefault("pbsRuns", [])
+            runs.append({"t": now_ms(), "level": level, "mode": mode, "by": by, "min": round((now_ms() - started) / 60000),
+                         "summary": summary + ("\n" + "\n".join(f"{p['name']} {p['old']} -> {p['new']}" for p in pick[:100]) if pick else "")
+                                    + (f"\n\n--- apt ---\n{log_out.strip()[-3000:]}" if log_out.strip() else "")})
+            del runs[:-20]
+            event(level, f"Backup server: {summary}", s)
+        if own:
+            progress_end(level=level, summary=summary)
+    return summary
 
 
 def cmd_update(mode=None):
@@ -2744,18 +2781,9 @@ def cmd_action(pid):
             with open(UPDATE_LOCK, "w") as lf:
                 fcntl.flock(lf, fcntl.LOCK_EX)
                 sel = item.get("selected")
-                if sel:
-                    event("info", f"Updating {len(sel)} selected package(s) on the backup server (approved)")
-                    names = " ".join(shlex.quote(n) for n in sel)
-                    rc, out = pbs_ssh(f"apt-get update -q >/dev/null 2>&1; {APT_ENV} apt-get {APT_OPTS} install --only-upgrade {names} 2>&1 | tail -40", 3600)
-                else:
-                    event("info", "Updating the backup server (approved)")
-                    rc, out = pbs_ssh(f"apt-get update -q >/dev/null 2>&1; {APT_ENV} apt-get {APT_OPTS} dist-upgrade 2>&1 | tail -40", 3600)
-                event("info" if "E: " not in out and rc == 0 else "error",
-                      f"Backup server update finished: {out.strip().splitlines()[-1][:300] if out.strip() else 'no output'}")
                 with state() as s:
                     s["pending"].pop(pid, None)
-                check_pbs_updates()   # refreshes the count and the "reboot needed" flag
+                pbs_install("selected" if sel else "full", item.get("approvedBy") or "approval", only=sel)
         elif kind == "pbs-reboot":
             event("warn", "Rebooting the backup server in 60 s, after any running backup or restore finishes (approved)")
             with state() as s:
