@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.24.1](https://github.com/coolguy1333/homelab-status/compare/v2.24.0...v2.24.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* check VM services from the Proxmox host and fix review findings ([9c3389f](https://github.com/coolguy1333/homelab-status/commit/9c3389f18557c3758c79f3cc3930654d09c0503d))
+* check VM services from the Proxmox host when the connector can't reach them (agent 1.20.1) ([d09d95d](https://github.com/coolguy1333/homelab-status/commit/d09d95d661f7d01ca4e8802ba0c13bfaa6ac0dbd))
+* review findings for VM checks, the backup server card and the dashboard ([9cba133](https://github.com/coolguy1333/homelab-status/commit/9cba133b6fe8c51b3be4e8cd4ef21519137bd1f4))
+
 ## [2.24.0](https://github.com/coolguy1333/homelab-status/compare/v2.23.1...v2.24.0) (2026-12-04)
 
 
