@@ -259,7 +259,7 @@ def test_version(tree):
         port = s.getsockname()[1]
     env = {**env_file(), "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "NODE_ENV": "production",
            "PORT": str(port), "HOST": "127.0.0.1", "DATA_DIR": test_data, "NOTIFY_WEBHOOK_URL": "", "PEERS": "",
-           "GITHUB_CI_TOKEN": ""}   # a test boot never polls GitHub
+           "GITHUB_CI_TOKEN": "", "GITHUB_CI_ADMIN_TOKEN": "", "CI_BROKER_TOKEN": ""}   # never polls or schedules CI
     try:
         p = subprocess.Popen(["/usr/sbin/runuser", "-u", "uptime", "--", "node", os.path.join(tree, "server.js")],
                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tree)
