@@ -216,7 +216,7 @@ test('the full flow, the way Claude does it', async () => {
   assert.equal(r.status, 202);
   r = await rpc(app.base, tok.access_token, 'tools/list', {});
   const list = (await r.json()).result.tools;
-  assert.equal(list.length, 16);
+  assert.equal(list.length, 17);
   assert.ok(list.every(t => t.annotations.readOnlyHint === true && t.annotations.destructiveHint === false));
   r = await rpc(app.base, tok.access_token, 'tools/call', { name: 'get_overview', arguments: {} });
   const call = (await r.json()).result;

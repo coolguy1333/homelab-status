@@ -40,6 +40,9 @@ Set them in your shell, in Docker/Compose, in `/etc/uptime-monitor.env` (systemd
 | `WEBMANAGER_STATUS_URLS` | | Comma-separated base URLs of your WebManager servers (e.g. `https://webmanager.example.com,https://webmanager2.example.com`). With `WEBMANAGER_STATUS_TOKEN`, shows the read-only [WebManager page](#webmanager-status-feed). |
 | `WEBMANAGER_STATUS_TOKEN` | | The `WEBMANAGER_STATUS_TOKEN` set on those WebManager servers (secret). Only ever sent to them; never saved, logged or shown. |
 | `WEBMANAGER_POLL_MS` | `20000` | How often each WebManager server is asked, in ms (at least 10000). |
+| `GITHUB_CI_TOKEN` | | Fine-grained GitHub token (read-only) for the [Local CI page](#local-ci-github-actions) (secret). Only ever sent to the GitHub API; never saved, logged or shown. Unset = the page says "not set up". |
+| `GITHUB_CI_POLL_MS` | `60000` | How often GitHub is asked, in ms (at least 30000). |
+| `GITHUB_CI_RUNNER_CT` | `gh-runner` | The container the runners live in, as the agents report it: its name or ID, optionally `HOST/` first (e.g. `HELP/220`). Its CPU, memory and disk are shown on the Local CI page. |
 
 **Changing the API token:** set `ADMIN_PASSWORD` and restart, or edit `admin-password.txt` and restart.
 
@@ -216,10 +219,10 @@ installed (`npm ci --omit=dev`; um-update does it, it needs `npm` on the contain
 and **Bot Fight Mode** block Claude's connector: turn them off for the zone, or add IP Access rules allowing
 Anthropic's outbound ranges **160.79.104.0/21** and **153.61.208.0/20**.
 
-**What it can see** (16 tools, all `readOnlyHint`): `get_overview` (the Overview's needs-attention list and counts,
+**What it can see** (17 tools, all `readOnlyHint`): `get_overview` (the Overview's needs-attention list and counts,
 version, HA role), `list_monitors`, `get_monitor`, `list_agents`, `list_containers`, `list_vms`, `list_approvals`,
 `list_update_runs`, `get_update_run`, `get_backups`, `list_events`, `get_agent_logs`, `get_claude_usage`,
-`list_services`, `get_ha_status`, `get_webmanager`. Details in [API.md](API.md#claude-connector-mcp). There are no write tools: it
+`list_services`, `get_ha_status`, `get_webmanager`, `get_local_ci`. Details in [API.md](API.md#claude-connector-mcp). There are no write tools: it
 can't approve, update, restart or ask the agents anything.
 
 **What it never sees:** agent tokens, `ADMIN_PASSWORD`, `PEER_TOKEN`, `WEBMANAGER_STATUS_TOKEN`, webhook URLs, sign-in or OAuth data, and the
@@ -276,6 +279,45 @@ half of the sites (and more than 3) gone at once, deletes nothing; the log says 
 Alerts: `wm_unreachable` after 2 minutes of failed polls and `wm_recovered` (with `downForMs`) when it answers again.
 The answers are kept in `webmanager.json` (without the token).
 
+## Local CI (GitHub Actions)
+
+The **Local CI** page shows the GitHub Actions self-hosted runners of every repository you own, the job each one is
+running, the queue, the last 50 finished jobs and 14-day stats (jobs and job-minutes per repository and per day, pass
+rate, average queue wait, homelab vs GitHub-hosted minutes), plus the runner container's CPU, memory and disk from
+the agents' reports. Jobs that run on GitHub-hosted runners (Windows builds, fork PRs, …) are shown too, marked
+**GitHub-hosted**. It is read only and for signed-in users only (`/api/ci`; never on the public page, `/api/peer-status`
+or the monitor sync).
+
+Create a **fine-grained personal access token** (GitHub → Settings → Developer settings → Fine-grained tokens):
+resource owner your account, **All repositories**, and these repository permissions, all **Read-only**:
+**Actions**, **Administration** (needed to list runners) and **Metadata** (added automatically). Then set it on
+**both** status containers (CT 214 and CT 215 here) in `/etc/uptime-monitor.env`, which must stay identical on both,
+and restart the app (um-ha restarts it on the primary):
+
+```bash
+GITHUB_CI_TOKEN=github_pat_...
+```
+
+How it polls: this server (never the browser) asks GitHub every 60 s, per repository, for its runners and its 30
+newest workflow runs, and for the jobs of runs that are still queued or running. Repositories are listed with
+`GET /user/repos?affiliation=owner` every 10 minutes, so new ones appear on their own; archived ones are skipped.
+Every request sends `If-None-Match` with the last answer's ETag, and GitHub doesn't count a `304 Not Modified`
+against the 5,000 requests/hour, so a quiet minute costs almost nothing (the page shows how many requests the last
+check made and how many were unchanged). A rate-limit answer (403 with no requests left, a secondary limit, or 429)
+stops polling until GitHub's reset time or `Retry-After`, and the page says **Rate limited until …**; it also pauses
+by itself when fewer than 200 requests are left this hour. Only the app that runs polls: on the um-ha pair that is
+the primary (the replica's app is stopped). A test boot by um-update has the token removed.
+
+History: the jobs of each finished run are fetched **once** per run attempt and kept in `ci.json` (35 days, at most
+10,000 jobs), so the stats cover only the runs this server has seen; nothing older is fetched. On the first start it
+picks up the finished runs in each repository's newest 30 (the last 14 days), at most 40 runs per poll. Days in the
+stats are UTC days. Pass rate = passed / (passed + failed, timed out or startup failure); cancelled and neutral jobs
+count neither way, and skipped jobs aren't counted at all. Job-minutes are the real run time (GitHub's billing
+rounds each job up to a whole minute).
+
+A token without **Administration** still shows jobs and the queue; the page says which repositories can't list
+runners.
+
 ## Data files and retention
 
 | File | Contents | Written |
@@ -285,6 +327,7 @@ The answers are kept in `webmanager.json` (without the token).
 | `history.json` | check results and events | every 30 s and on shutdown |
 | `self.json` | heartbeat, outages, server events | every 15 s |
 | `webmanager.json` | last WebManager status feed answer per server (no token), and each site's last status and hostnames | every poll |
+| `ci.json` | Local CI: repositories, runners and running jobs from the last poll, finished jobs (35 days) and which run attempts were already fetched (no token) | every poll |
 | `oauth.json` | Claude connector: registered clients, grants, SHA-256 hashes of codes and tokens | on connect, refresh, revoke |
 | `admin-password.txt` | generated API token | first start |
 

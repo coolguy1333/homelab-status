@@ -69,7 +69,7 @@ function selectingIn(el) {
 }
 
 const Dash = (() => {
-  const VIEWS = ['overview', 'containers', 'updates', 'backups', 'uptime', 'webmanager', 'ask', 'activity', 'logs', 'servers'];
+  const VIEWS = ['overview', 'containers', 'updates', 'backups', 'uptime', 'webmanager', 'ci', 'ask', 'activity', 'logs', 'servers'];
   const st = {
     data: null, error: null, loading: false,
     open: new Set(), expanded: new Set(), sel: new Map(),
@@ -80,6 +80,7 @@ const Dash = (() => {
     evLines: {}, evAt: 0, evLoading: false, actLimit: 300,
     servers: null, serversAt: 0,         // GET api/servers: the two status servers (um-ha)
     wm: null,                            // GET api/webmanager: WebManager's status feed ({ enabled: false } when not set up)
+    ci: null, ciAt: 0,                   // GET api/ci: Local CI (GitHub Actions; { enabled: false } without GITHUB_CI_TOKEN)
     filters: { host: '', status: '', q: '', level: '', ahost: '', upd: '' },
   };
 
@@ -88,9 +89,14 @@ const Dash = (() => {
     if (!d || !d.authed || !d.infra || d.locked) { st.data = null; return; }
     const srv = loadServers();
     const wm = loadWm();
+    const ci = loadCi();
     try { st.data = await api('api/infra'); st.error = null; } catch (err) { st.error = err.message; }
     await srv;
     await wm;
+    await ci;
+  }
+  async function loadCi() {
+    try { st.ci = await api('api/ci'); st.ciAt = Date.now(); } catch { /* keep the last answer */ }
   }
   async function loadWm() {
     try { st.wm = await api('api/webmanager'); } catch { /* keep the last answer */ }
@@ -843,6 +849,132 @@ const Dash = (() => {
         <tbody>${sites.map(wmSiteRow).join('') || '<tr><td colspan="10" class="muted">No sites.</td></tr>'}</tbody></table></div></div>
       <div class="section-head"><h3>Health checks and backups</h3></div>
       <div class="hosts">${wm.servers.map(wmHealth).join('') || empty('No answers yet.')}</div>`;
+  }
+
+  // ------------------------------------------------------------ Local CI (GitHub Actions, read only)
+  // Data from GET api/ci: this server polls GitHub (GITHUB_CI_TOKEN); the browser never talks to GitHub.
+  const ciShort = s => (s == null ? '—' : duration(s).split(' ').slice(0, 2).join(' '));
+  const ciLink = (url, label) => (typeof url === 'string' && url.startsWith('https://github.com/') ? `<a href="${esc(url)}" target="_blank" rel="noopener">${label}</a>` : label);
+  const ciRepo = r => esc(String(r || '').split('/')[1] || r || '');
+  const ciKind = k => (k === 'homelab' ? '<span class="vm-tag ci-kind">homelab</span>' : '<span class="vm-tag ci-kind gh">GitHub-hosted</span>');
+  const ciRef = j => (j.pr ? ciLink(`https://github.com/${j.repo}/pull/${j.pr}`, `PR #${esc(j.pr)}`) : esc(j.branch || '—'));
+  const ciJob = j => `${ciLink(j.url, `<b>${esc(j.name)}</b>`)}${j.workflow ? ` <span class="muted">· ${esc(j.workflow)}</span>` : ''}`;
+  const CI_FAILED = ['failure', 'timed_out', 'startup_failure'];
+  function ciConclusion(c) {
+    if (c === 'success') return `${dot('up')}<span class="pct-good">passed</span>`;
+    if (CI_FAILED.includes(c)) return `${dot('down')}<span class="pct-bad">${c === 'failure' ? 'failed' : esc(c.replace('_', ' '))}</span>`;
+    return `${dot('')}<span class="muted">${esc((c || 'unknown').replace('_', ' '))}</span>`;
+  }
+  // The container the runners live in (GITHUB_CI_RUNNER_CT: a name or vmid, optionally "host/…"), from the agents.
+  function ciRunnerCt(spec) {
+    const m = String(spec || '').match(/^(?:([^/:]+)[/:])?(.+)$/);
+    if (!m) return null;
+    const [, host, id] = m;
+    return containers().find(c => (!host || String(c.host).toLowerCase() === host.toLowerCase())
+      && (/^\d+$/.test(id) ? c.vmid === Number(id) : String(c.name).toLowerCase() === id.toLowerCase())) || null;
+  }
+  function ciMachine(ci) {
+    const c = ciRunnerCt(ci.runnerCt);
+    if (!c) return `<div class="card pad"><div class="att-head"><h3>Runner machine</h3></div><p class="muted">No container matching "${esc(ci.runnerCt)}" in the agents' reports (set GITHUB_CI_RUNNER_CT to its name or ID).</p></div>`;
+    const running = c.status === 'running';
+    return `<div class="card host srv">
+      <div class="host-head">${dot(running ? 'up' : 'down')}<div>
+        <h3>${esc(c.name)} <span class="muted">CT ${c.vmid}</span></h3>
+        <div class="muted">runner machine · ${esc(c.host)} · from the ${esc(c.agent)} agent's report</div></div>
+        ${running ? '' : `<span class="pill bad">${esc(c.status)}</span>`}</div>
+      <div class="host-meters">
+        <div class="kv"><span>CPU</span>${running ? cpuMeter(c.cpu) : '<span class="muted">—</span>'}</div>
+        <div class="kv"><span>Memory</span>${running ? meter(c.mem, c.maxmem) : '<span class="muted">—</span>'}</div>
+        <div class="kv"><span>Disk</span>${meter(c.disk, c.maxdisk)}</div>
+      </div>
+      <div class="cd-actions"><button class="btn small ghost" data-ci-ct="${esc(`${c.agent}:${c.vmid}`)}">Open in CTs &amp; VMs →</button></div>
+    </div>`;
+  }
+  function ciStatusLine(ci) {
+    const parts = [`Checked <b>${ci.polledAt ? esc(ago(ci.polledAt)) : 'not yet'}</b>`];
+    if (ci.rate && ci.rate.limit) parts.push(`GitHub API <b>${esc(ci.rate.remaining)}</b> of ${esc(ci.rate.limit)} requests left this hour`);
+    if (ci.lastCalls) parts.push(`last check: ${ci.lastCalls.made + ci.lastCalls.notModified} requests, ${ci.lastCalls.notModified} unchanged (free)`);
+    parts.push(`${(ci.repos || []).length} repositories`);
+    const repoErr = (ci.repos || []).filter(r => r.error || r.runnersError);
+    return `${ci.limitedUntil ? `<div class="card pad att-line warn" role="status">Rate limited by GitHub until ${esc(fmtTime(ci.limitedUntil))} (in ${esc(ciShort((ci.limitedUntil - Date.now()) / 1000))}): showing the last answers.</div>` : ''}
+      ${ci.error && !ci.limitedUntil ? `<div class="card pad att-line err" role="alert">${esc(ci.error)}</div>` : ''}
+      <div class="card pad"><div class="meta">${parts.map(p => `<span>${p}</span>`).join('')}</div>
+      ${repoErr.length ? details('ci:repoerr', `${repoErr.length} repositor${repoErr.length === 1 ? 'y' : 'ies'} with problems`, `<table class="mini"><tbody>${repoErr.map(r => `<tr><td>${ciLink(r.url, ciRepo(r.repo))}</td><td class="pct-warn">${esc(r.error || r.runnersError)}</td></tr>`).join('')}</tbody></table>`) : ''}</div>`;
+  }
+  function ciStatsRows(rows, first) {
+    return rows.map(r => `<tr><td>${first(r)}</td><td class="num">${r.jobs}</td><td class="num">${r.minutes.toFixed(1)}</td>
+      <td class="num">${r.passed}</td><td class="num">${r.failed ? `<span class="pct-bad">${r.failed}</span>` : 0}</td>
+      <td class="num">${r.passRate == null ? '<span class="muted">—</span>' : `${r.passRate}%`}</td>
+      <td class="num">${r.avgQueueSec == null ? '<span class="muted">—</span>' : esc(ciShort(r.avgQueueSec))}</td>
+      <td class="num">${r.homelabMinutes.toFixed(1)}</td><td class="num">${r.githubMinutes.toFixed(1)}</td></tr>`).join('');
+  }
+  const CI_STATS_HEAD = '<th>Jobs</th><th>Job-minutes</th><th>Passed</th><th>Failed</th><th>Pass rate</th><th>Avg queue wait</th><th>Homelab min</th><th>GitHub-hosted min</th>';
+  function viewCi() {
+    const ci = st.ci;
+    const head = pageHead('Local CI', 'Read only. GitHub Actions on the self-hosted runners (and the jobs that still run on GitHub-hosted runners), checked by this server every minute through the GitHub API. Stats count the jobs this server has seen finish.');
+    if (!ci) return `${head}<div class="card empty loading"><span class="spin"></span><p class="muted">Loading…</p></div>`;
+    if (!ci.enabled) return `${head}${empty('Not set up: set GITHUB_CI_TOKEN on this server to a fine-grained GitHub token with read-only Actions, Administration and Metadata access to all repositories (see docs/CONFIGURATION.md).')}`;
+    const runners = ci.runners || [];
+    const online = runners.filter(r => r.status === 'online');
+    const busy = runners.filter(r => r.busy);
+    const queue = ci.queue || [];
+    const s = ci.stats || { totals: {}, byRepo: [], byDay: [] };
+    const t = s.totals || {};
+    const share = t.homelabMinutes + t.githubMinutes ? Math.round((t.homelabMinutes / (t.homelabMinutes + t.githubMinutes)) * 100) : null;
+    const longest = queue.length ? Math.max(...queue.map(q => q.waitSec || 0)) : 0;
+    const kpis = `<div class="kpis">
+      ${kpi('Runners online', `${online.length}<span class="kpi-of">/${runners.length}</span>`, `${runners.length - online.length} offline`, online.length < runners.length ? 'bad' : '')}
+      ${kpi('Busy', busy.length, `${online.length - busy.filter(r => r.status === 'online').length} idle`)}
+      ${kpi('Queued', queue.length, queue.length ? `longest ${esc(ciShort(longest))}` : 'nothing waiting', queue.length && longest > 600 ? 'warn' : '')}
+      ${kpi(`Jobs (${s.days || 14} d)`, t.jobs || 0, `${(t.minutes || 0).toFixed(0)} job-minutes`)}
+      ${kpi('Pass rate', t.passRate == null ? '—' : `${t.passRate}%`, `${t.passed || 0} passed · ${t.failed || 0} failed`, t.passRate != null && t.passRate < 80 ? 'warn' : '')}
+      ${kpi('Avg queue wait', esc(ciShort(t.avgQueueSec)), 'created → started')}
+      ${kpi('On homelab', share == null ? '—' : `${share}%`, `${(t.homelabMinutes || 0).toFixed(0)} of ${((t.homelabMinutes || 0) + (t.githubMinutes || 0)).toFixed(0)} min`)}
+    </div>`;
+    const runnerRows = runners.map(r => {
+      const j = r.job;
+      const state = r.status !== 'online' ? '<span class="pct-bad">offline</span>' : r.busy ? '<span class="pct-warn">busy</span>' : '<span class="pct-good">idle</span>';
+      return `<tr>
+        <td>${dot(r.status === 'online' ? 'up' : 'down')}</td>
+        <td><b>${esc(r.name)}</b><span class="sub-host muted">${ciRepo(r.repo)}</span></td>
+        <td>${ciRepo(r.repo)}</td>
+        <td>${state}</td>
+        <td class="wrap">${j ? ciJob(j) : r.busy ? '<span class="muted">job not seen yet</span>' : '<span class="muted">—</span>'}</td>
+        <td>${j ? ciRef(j) : ''}</td>
+        <td class="num">${j && j.startedAt ? esc(ciShort((Date.now() - j.startedAt) / 1000)) : ''}</td>
+      </tr>`;
+    }).join('');
+    const gh = (ci.github || []).map(j => `<tr><td>${ciRepo(j.repo)}</td><td class="wrap">${ciJob(j)}</td><td>${ciRef(j)}</td><td>${esc(j.runner || '—')}</td><td class="num">${j.startedAt ? esc(ciShort((Date.now() - j.startedAt) / 1000)) : ''}</td></tr>`).join('');
+    const queueRows = queue.map(j => `<tr><td>${ciRepo(j.repo)}</td><td class="wrap">${ciJob(j)}</td><td>${ciRef(j)}</td><td>${ciKind(j.kind)}${j.status !== 'queued' ? ` <span class="muted">${esc(j.status)}</span>` : ''}</td>
+      <td class="num"><span class="${j.waitSec > 600 ? 'pct-warn' : ''}">${esc(ciShort(j.createdAt ? (Date.now() - j.createdAt) / 1000 : j.waitSec))}</span></td></tr>`).join('');
+    const recentRows = (ci.recent || []).map(j => `<tr>
+      <td>${ciConclusion(j.conclusion)}</td>
+      <td>${ciRepo(j.repo)}</td>
+      <td class="wrap">${ciJob(j)}</td>
+      <td>${ciRef(j)}</td>
+      <td class="num">${esc(ciShort(j.durationSec))}</td>
+      <td class="num">${esc(ciShort(j.queueSec))}</td>
+      <td>${ciKind(j.kind)}<span class="sub-host muted">${esc(j.runner || '')}</span></td>
+      <td><span title="${esc(fmtDate(j.completedAt))}">${esc(ago(j.completedAt))}</span></td>
+    </tr>`).join('');
+    const tbl = (cls, headRow, body, cols, none) => `<div class="card table-card"><div class="table-wrap"><table class="ctable ${cls}">
+      <thead><tr>${headRow}</tr></thead><tbody>${body || `<tr><td colspan="${cols}" class="muted">${none}</td></tr>`}</tbody></table></div></div>`;
+    const days = (s.byDay || []).slice().reverse();
+    return `${head}
+      ${ciStatusLine(ci)}
+      ${kpis}
+      <div class="hosts">${ciMachine(ci)}</div>
+      <div class="section-head"><h3>Runners <span class="muted">· ${runners.length} · one per repository (GitHub registers personal-account runners per repo)</span></h3></div>
+      ${tbl('ct-ci', '<th></th><th>Runner</th><th>Repository</th><th>State</th><th>Running now</th><th>Branch / PR</th><th>Elapsed</th>', runnerRows, 7, 'No self-hosted runners found.')}
+      ${gh ? `<div class="section-head"><h3>Running on GitHub-hosted runners <span class="muted">· ${(ci.github || []).length}</span></h3></div>
+      ${tbl('ct-ci', '<th>Repository</th><th>Job</th><th>Branch / PR</th><th>Runner</th><th>Elapsed</th>', gh, 5, '')}` : ''}
+      <div class="section-head"><h3>Queue <span class="muted">· ${queue.length}</span></h3></div>
+      ${tbl('ct-ci', '<th>Repository</th><th>Job</th><th>Branch / PR</th><th>Waiting for</th><th>Waiting</th>', queueRows, 5, 'No jobs waiting.')}
+      <div class="section-head"><h3>Recent jobs <span class="muted">· last ${(ci.recent || []).length}</span></h3></div>
+      ${tbl('ct-ci', '<th>Result</th><th>Repository</th><th>Job</th><th>Branch / PR</th><th>Duration</th><th>Queue wait</th><th>Runner</th><th>Finished</th>', recentRows, 8, 'No finished jobs seen yet.')}
+      <div class="section-head"><h3>Last ${s.days || 14} days <span class="muted">· ${ci.historySince ? `since this server started counting, ${esc(fmtDay(ci.historySince))}` : 'nothing counted yet'} · days in UTC · pass rate = passed / (passed + failed)</span></h3></div>
+      ${tbl('ct-ci', `<th>Repository</th>${CI_STATS_HEAD}`, ciStatsRows(s.byRepo || [], r => ciRepo(r.repo)), 9, 'No finished jobs in this period.')}
+      ${tbl('ct-ci', `<th>Day</th>${CI_STATS_HEAD}`, ciStatsRows(days, r => esc(r.day)), 9, '')}`;
   }
 
   // ------------------------------------------------------------ Containers
@@ -1702,6 +1834,8 @@ const Dash = (() => {
     set('uptime', ((d.monitors || []).filter(m => m.status === 'down').length) + services().filter(s => s.status === 'down' && !s.stale).length + coreServers().filter(c => c.status === 'down' || c.status === 'degraded').length, 'bad');
     const wa = wmAttention(st.wm);
     set('webmanager', wa.filter(i => i.level !== 'info').length, wa.some(i => i.level === 'error') ? 'bad' : 'warn');
+    const ciOff = st.ci && st.ci.enabled ? (st.ci.runners || []).filter(r => r.status !== 'online').length : 0;
+    set('ci', ciOff, 'bad');
     const sp = serverProblems();
     set('servers', sp.filter(i => i.level !== 'info').length, sp.some(i => i.level === 'err') ? 'bad' : 'warn');
     const unread = unreadCount();
@@ -1734,7 +1868,7 @@ const Dash = (() => {
     badges(d);
     const target = view === 'uptime' ? $('#v-services') : $(`#v-${view}`);
     if (selectingIn(target)) return;
-    const fn = { overview: viewOverview, containers: viewContainers, updates: viewUpdates, backups: viewBackups, ask: viewAsk, activity: viewActivity, uptime: viewServices, logs: viewLogs, servers: viewServers, webmanager: viewWebManager }[view];
+    const fn = { overview: viewOverview, containers: viewContainers, updates: viewUpdates, backups: viewBackups, ask: viewAsk, activity: viewActivity, uptime: viewServices, logs: viewLogs, servers: viewServers, webmanager: viewWebManager, ci: viewCi }[view];
     // Log boxes stay scrolled to the newest line unless you scrolled up to read.
     const boxes = new Map($$('.logbox', target).map(b => [b.dataset.logbox, b.scrollHeight - b.scrollTop - b.clientHeight < 30]));
     // Chat: stay pinned to the newest message unless you scrolled up to read.
@@ -1885,6 +2019,16 @@ const Dash = (() => {
       if (wrap.hasAttribute('data-askfilter')) st.askFilter = val;
       if (wrap.hasAttribute('data-askto')) { st.askTo = val; rerender(); focusComposer(); return; }
       rerender();
+      return;
+    }
+    const ciCt = e.target.closest('[data-ci-ct]');
+    if (ciCt) {
+      // Local CI → the runner container's row in CTs & VMs, opened.
+      const id = ciCt.dataset.ciCt;
+      st.expanded.add(id);
+      Object.assign(st.filters, { host: '', status: '', q: '' });
+      location.hash = '#containers';
+      setTimeout(() => { const r = document.querySelector(`tr.crow[data-ct="${CSS.escape(id)}"]`); if (r) { r.scrollIntoView({ block: 'center' }); r.focus({ preventScroll: true }); } }, 60);
       return;
     }
     const row = e.target.closest('tr.crow');

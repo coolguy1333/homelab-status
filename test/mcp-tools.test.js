@@ -30,10 +30,10 @@ function setup({ ha = true, haRole = (n, x) => x, haCluster = (n, x) => x, ...op
   return { tools, run, store, infra };
 }
 
-test('16 tools, all read-only, with short descriptions and closed schemas', () => {
+test('17 tools, all read-only, with short descriptions and closed schemas', () => {
   const { tools } = setup();
   assert.deepEqual(tools.map(t => t.name), ['get_overview', 'list_monitors', 'get_monitor', 'list_agents', 'list_containers', 'list_vms', 'list_approvals',
-    'list_update_runs', 'get_update_run', 'get_backups', 'list_events', 'get_agent_logs', 'get_claude_usage', 'list_services', 'get_ha_status', 'get_webmanager']);
+    'list_update_runs', 'get_update_run', 'get_backups', 'list_events', 'get_agent_logs', 'get_claude_usage', 'list_services', 'get_ha_status', 'get_webmanager', 'get_local_ci']);
   for (const t of tools) {
     assert.ok(t.description.length > 20 && t.description.length < 260, t.name);
     assert.equal(t.inputSchema.type, 'object');

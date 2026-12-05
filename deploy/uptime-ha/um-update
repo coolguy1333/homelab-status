@@ -8,7 +8,7 @@
                          pick arbitrary code), even if automatic installation is off or C failed before
 
 An install is tested first: every script must parse, and the new app must start and answer /api/health on a
-spare port with a copy of the data (webhooks removed, so a test can't send alerts). Then the current code and
+spare port with a copy of the data (webhooks and GITHUB_CI_TOKEN removed, so a test can't send alerts or poll GitHub). Then the current code and
 data are backed up, and the new code is installed. If the app was running (primary) it restarts, and if it
 doesn't answer /api/health within 40 s the old code is put back. A running app restarts for about 2 s, well
 under um-ha's FAIL_AFTER, so an update never causes a failover. um-ha shows the result (update.json) to the
@@ -258,7 +258,8 @@ def test_version(tree):
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     env = {**env_file(), "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "NODE_ENV": "production",
-           "PORT": str(port), "HOST": "127.0.0.1", "DATA_DIR": test_data, "NOTIFY_WEBHOOK_URL": "", "PEERS": ""}
+           "PORT": str(port), "HOST": "127.0.0.1", "DATA_DIR": test_data, "NOTIFY_WEBHOOK_URL": "", "PEERS": "",
+           "GITHUB_CI_TOKEN": ""}   # a test boot never polls GitHub
     try:
         p = subprocess.Popen(["/usr/sbin/runuser", "-u", "uptime", "--", "node", os.path.join(tree, "server.js")],
                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tree)
