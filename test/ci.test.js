@@ -290,6 +290,39 @@ test('stats: jobs and minutes per repo and UTC day, pass rate, average queue wai
   assert.deepEqual(computeStats([], now).totals, { jobs: 0, minutes: 0, passed: 0, failed: 0, cancelled: 0, passRate: null, avgQueueSec: null, homelabMinutes: 0, githubMinutes: 0 });
 });
 
+test('a skipped job that never got a runner is neither homelab nor GitHub-hosted', () => {
+  assert.equal(runnerKind({ runner: null, conclusion: 'skipped', labels: ['self-hosted', 'homelab'] }), 'none');
+  assert.equal(runnerKind({ runner: null, conclusion: null, labels: ['self-hosted', 'homelab'] }), 'homelab', 'queued homelab job');
+  assert.equal(runnerKind({ runner: null, conclusion: null, labels: ['ubuntu-latest'] }), 'github', 'queued GitHub-hosted job');
+});
+
+test('stats days follow GITHUB_CI_TIMEZONE: local midnights, DST days, bad zones fall back to UTC', () => {
+  const at = (iso, conclusion = 'success') => ({ repo: 'o/a', conclusion, kind: 'homelab', createdAt: Date.parse(iso) - 60e3, startedAt: Date.parse(iso) - 60e3, completedAt: Date.parse(iso) });
+  // 21:00 on Dec 4 in Chicago is 03:00 UTC on Dec 5: a Chicago day, not a UTC one.
+  const now = Date.parse('2026-12-05T04:00:00Z');
+  const late = at('2026-12-05T03:00:00Z');
+  const chi = computeStats([late], now, 14, 'America/Chicago');
+  assert.equal(chi.timeZone, 'America/Chicago');
+  assert.equal(chi.byDay[13].day, '2026-12-04', 'still Dec 4 in Chicago');
+  assert.equal(chi.byDay[13].jobs, 1);
+  assert.equal(chi.from, Date.parse('2026-11-21T06:00:00Z'), 'window starts at Chicago midnight (CST, UTC-6)');
+  const utc = computeStats([late], now, 14, 'UTC');
+  assert.equal(utc.byDay[13].day, '2026-12-05');
+  assert.equal(utc.byDay[13].jobs, 1);
+  // A job 5 minutes before Chicago midnight is outside a window that starts at that midnight.
+  assert.equal(computeStats([at('2026-11-21T05:55:00Z')], now, 14, 'America/Chicago').totals.jobs, 0);
+  assert.equal(computeStats([at('2026-11-21T06:05:00Z')], now, 14, 'America/Chicago').totals.jobs, 1);
+  // Across the spring-forward day (Mar 8, 2026, 23 hours long) every day appears once and midnights are exact.
+  const spring = computeStats([], Date.parse('2026-03-10T18:00:00Z'), 4, 'America/Chicago');
+  assert.deepEqual(spring.byDay.map(d => d.day), ['2026-03-07', '2026-03-08', '2026-03-09', '2026-03-10']);
+  assert.equal(spring.from, Date.parse('2026-03-07T06:00:00Z'), 'CST midnight before the change');
+  assert.equal(computeStats([], Date.parse('2026-03-10T18:00:00Z'), 2, 'America/Chicago').from, Date.parse('2026-03-09T05:00:00Z'), 'CDT midnight after it');
+  // Unknown or empty zones fall back to UTC instead of throwing.
+  assert.equal(computeStats([], now, 14, 'Not/AZone').timeZone, 'UTC');
+  assert.equal(computeStats([], now, 14, '').timeZone, 'UTC');
+  assert.equal(computeStats([], now).timeZone, 'UTC');
+});
+
 // ------------------------------------------------------------ the token never leaves the server
 test('error messages never carry the token (scrubbed), and ci.json never holds it', async () => {
   const { ci, dir } = makeCi({ fake: { override: () => { const e = new Error(`connect failed for ${TOKEN}`); throw e; } } });

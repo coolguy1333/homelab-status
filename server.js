@@ -144,6 +144,7 @@ const ci = new LocalCI(DATA_DIR, {
   pollMs: process.env.GITHUB_CI_POLL_MS,
   apiUrl: process.env.GITHUB_API_URL,
   runnerCt: process.env.GITHUB_CI_RUNNER_CT,
+  timeZone: process.env.GITHUB_CI_TIMEZONE || process.env.TZ,
   startDelayMs: process.env.GITHUB_CI_START_DELAY_MS ? Number(process.env.GITHUB_CI_START_DELAY_MS) : undefined,
 });
 if (!webmanager.enabled && (process.env.WEBMANAGER_STATUS_URLS || process.env.WEBMANAGER_STATUS_TOKEN)) {

@@ -43,6 +43,7 @@ Set them in your shell, in Docker/Compose, in `/etc/uptime-monitor.env` (systemd
 | `GITHUB_CI_TOKEN` | | Fine-grained GitHub token (read-only) for the [Local CI page](#local-ci-github-actions) (secret). Only ever sent to the GitHub API; never saved, logged or shown. Unset = the page says "not set up". |
 | `GITHUB_CI_POLL_MS` | `60000` | How often GitHub is asked, in ms (at least 30000). |
 | `GITHUB_CI_RUNNER_CT` | `gh-runner` | The container the runners live in, as the agents report it: its name or ID, optionally `HOST/` first (e.g. `HELP/220`). Its CPU, memory and disk are shown on the Local CI page. |
+| `GITHUB_CI_TIMEZONE` | `TZ`, else `UTC` | IANA time zone (e.g. `America/Chicago`) for the Local CI page's days and 14-day window, so "today" matches your clock. An unknown name falls back to UTC. |
 
 **Changing the API token:** set `ADMIN_PASSWORD` and restart, or edit `admin-password.txt` and restart.
 
@@ -310,8 +311,9 @@ the primary (the replica's app is stopped). A test boot by um-update has the tok
 
 History: the jobs of each finished run are fetched **once** per run attempt and kept in `ci.json` (35 days, at most
 10,000 jobs), so the stats cover only the runs this server has seen; nothing older is fetched. On the first start it
-picks up the finished runs in each repository's newest 30 (the last 14 days), at most 40 runs per poll. Days in the
-stats are UTC days. Pass rate = passed / (passed + failed, timed out or startup failure); cancelled and neutral jobs
+picks up the finished runs in each repository's newest 30 (the last 14 days), at most 40 runs per poll. The stats
+count calendar days in `GITHUB_CI_TIMEZONE` (else `TZ`, else UTC). Pass rate = passed / (passed + failed, timed out or
+startup failure); cancelled and neutral jobs
 count neither way, and skipped jobs aren't counted at all. Job-minutes are the real run time (GitHub's billing
 rounds each job up to a whole minute).
 
