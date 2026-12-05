@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.25.0](https://github.com/coolguy1333/homelab-status/compare/v2.24.1...v2.25.0) (2026-12-05)
+
+
+### Features
+
+* count Local CI days in the owner's time zone ([d51189a](https://github.com/coolguy1333/homelab-status/commit/d51189a408c08a82a9dc650beced9e0aaae97a1c))
+* local CI tab for GitHub Actions runners, queue, jobs and stats ([e20c5ac](https://github.com/coolguy1333/homelab-status/commit/e20c5ac9936670c8029c369fcc7189b6479d5c4c))
+* local CI tab for GitHub Actions runners, queue, jobs and stats ([eb30e35](https://github.com/coolguy1333/homelab-status/commit/eb30e35a52fe15b182d0e49c26f4de40fd29f6df))
+
 ## [2.24.1](https://github.com/coolguy1333/homelab-status/compare/v2.24.0...v2.24.1) (2026-12-04)
 
 
