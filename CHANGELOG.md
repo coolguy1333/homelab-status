@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.28.0](https://github.com/coolguy1333/homelab-status/compare/v2.27.0...v2.28.0) (2026-12-05)
+
+
+### Features
+
+* one CI queue for all repos, oldest first, with Run now ([9785f51](https://github.com/coolguy1333/homelab-status/commit/9785f51271a5b34099b5cbda1193cee93a6567a2))
+* one CI queue for all repos, oldest first, with Run now ([7a1cdd3](https://github.com/coolguy1333/homelab-status/commit/7a1cdd3dd19f695d74508a417408f5e7acecb60e))
+* progress bar for each running CI job ([2dd21c2](https://github.com/coolguy1333/homelab-status/commit/2dd21c22a035c21b65d887cff5b03ad394aadb1f))
+
+
+### Bug Fixes
+
+* act on the second full review (scheduler, broker, agent, site) ([87eaed1](https://github.com/coolguy1333/homelab-status/commit/87eaed1f5ae90ac4245747afdc492bb215cecc11))
+
 ## [2.27.0](https://github.com/coolguy1333/homelab-status/compare/v2.26.0...v2.27.0) (2026-12-05)
 
 
