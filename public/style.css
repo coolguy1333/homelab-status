@@ -812,3 +812,8 @@ a.head-status:hover { filter: brightness(.95); }
 .pw-login { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin: 12px 0; }
 .pw-login input { min-width: 220px; }
 .pw-login .form-error { flex-basis: 100%; margin: 0; }
+
+/* Local CI: progress of a running job */
+.ci-prog { display: flex; align-items: center; gap: 6px; margin-top: 4px; min-width: 160px; }
+.ci-prog .meter { max-width: 140px; }
+.ci-prog-txt { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
