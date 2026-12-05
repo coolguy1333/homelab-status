@@ -224,8 +224,9 @@ const AUTO_SEEN_FILE = path.join(DATA_DIR, 'auto-seen.json');
 const autoSeen = (() => {
   try {
     const d = JSON.parse(fs.readFileSync(AUTO_SEEN_FILE, 'utf8'));
-    return { hosts: d.hosts && typeof d.hosts === 'object' ? d.hosts : {}, agents: d.agents && typeof d.agents === 'object' ? d.agents : {} };
-  } catch { return { hosts: {}, agents: {} }; }
+    const o = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+    return { hosts: o(d.hosts), agents: o(d.agents), reports: o(d.reports) };
+  } catch { return { hosts: {}, agents: {}, reports: {} }; }
 })();
 function saveAutoSeen() {
   const cutoff = Date.now() - 30 * 86400e3;
@@ -234,13 +235,14 @@ function saveAutoSeen() {
 }
 const HOSTNAME_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 
-// Auto-added monitors whose hostname has not been reported for a day. Nothing is removed while any agent that
-// has reported hostnames before has gone quiet for over an hour (its tunnel discovery may be broken, not the
-// hostnames gone), for hostnames WebManager still serves, for paused monitors, or when more than half (and more
-// than 2) would go at once.
+// Auto-added monitors whose hostname has not been reported for a day. Nothing is removed:
+// - while any configured agent hasn't reported in the last hour (its list may be the one with the hostname);
+// - while any agent whose list had hostnames has sent empty lists for less than 48 h (its tunnel discovery may be
+//   broken, not the hostnames gone; after 48 h of empty lists that is taken as real, so it can't block forever);
+// - for hostnames WebManager still serves, for paused monitors, or when more than half (and more than 2) would go.
 function pruneAutoMonitors(now = Date.now()) {
-  const quiet = Object.entries(autoSeen.agents).filter(([name, t]) => now - t > 3600e3 && infra.tokens.has(name));
-  if (quiet.length) return 0;
+  for (const name of infra.tokens.keys()) if (!autoSeen.reports[name] || now - autoSeen.reports[name] > 3600e3) return 0;
+  for (const [name, t] of Object.entries(autoSeen.agents)) if (infra.tokens.has(name) && now - t > 3600e3 && now - t < 48 * 3600e3) return 0;
   const served = new Set(Object.values(webmanager.siteHosts || {}).flatMap(x => x.hostnames || []));
   const auto = store.monitors.filter(m => m.autoHost && m.autoBy);
   let seenChanged = false;
@@ -297,11 +299,12 @@ infra.onPublic = (list, agent) => {
     added++;
   }
   if (reported.length) autoSeen.agents[agent] = now;
+  autoSeen.reports[agent] = now;   // reported at all, even an empty list
   saveAutoSeen();
   if (added || renamed) { store.saveMonitors(); statusCache.clear(); }
   if (added) console.log(`[infra] Added ${added} monitor(s) for tunnel hostnames reported by ${agent}`);
   if (renamed) console.log(`[infra] Renamed ${renamed} auto-added monitor(s) after their WebManager site`);
-  if (reported.length) pruneAutoMonitors(now);
+  pruneAutoMonitors(now);
 };
 
 // Drop history left behind by deleted monitors or peers removed from PEERS.
@@ -333,6 +336,11 @@ function loadDotEnv(file) {
     else v = v.replace(/\s+#.*$/, ''); // inline comment on an unquoted value
     if (process.env[m[1]] === undefined) process.env[m[1]] = v;
   }
+}
+
+// "https://discord.com/api/webhooks/123/abcdef" -> "https://discord.com/…" (the path holds the secret).
+function maskUrl(u) {
+  try { const x = new URL(String(u)); return `${x.protocol}//${x.host}/…`; } catch { return '…'; }
 }
 
 function newMonitor(fields) {
@@ -640,6 +648,8 @@ function serveStatic(req, res, pathname) {
 async function handleApi(req, res, url) {
   const method = req.method;
   const p = url.pathname.replace(/\/+$/, '') || '/';
+  // Ids in paths become object keys (chats, agents, logs): "__proto__", "constructor" and friends never name one.
+  if (/\/(__[a-z]*__?|constructor|prototype)(\/|$)/i.test(p)) return send(res, 404, { error: 'Not found' });
   // /api/peer-status has its own token. Its Authorization header is not an admin credential, so it
   // must not be tried as one (that would count every peer poll as a failed admin-password guess).
   // Agent reports carry an agent token, not an admin credential: don't try it as one either.
@@ -719,8 +729,10 @@ async function handleApi(req, res, url) {
   if (p === '/api/settings') {
     if (needAuth()) return;
     if (method === 'GET') {
+      // Webhook URLs carry their own secret (Discord, Slack): only people who can change settings see them.
+      const masked = canControl ? store.settings : { ...store.settings, webhooks: (store.settings.webhooks || []).map(maskUrl) };
       return send(res, 200, {
-        ...store.settings,
+        ...masked,
         envWebhooks: Boolean(process.env.NOTIFY_WEBHOOK_URL),
         peers: { count: PEER_URLS.length, sync: SYNC_MONITORS },
         webmanagerAlerts: Boolean(store.settings.webmanagerAlerts),
@@ -774,7 +786,7 @@ async function handleApi(req, res, url) {
 
   if (p === '/api/export' && method === 'GET') {
     if (needAuth()) return;
-    return send(res, 200, { version: VERSION, exportedAt: new Date().toISOString(), settings: store.settings, monitors: store.monitors },
+    return send(res, 200, { version: VERSION, exportedAt: new Date().toISOString(), settings: canControl ? store.settings : { ...store.settings, webhooks: (store.settings.webhooks || []).map(maskUrl) }, monitors: store.monitors },
       { 'Content-Disposition': 'attachment; filename="uptime-monitor-export.json"' });
   }
 

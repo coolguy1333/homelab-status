@@ -962,12 +962,14 @@ const Dash = (() => {
     // The scheduler (lib/cibroker.js): one queue, oldest first, a fixed number of jobs at a time; "Run now" per job.
     const exActive = (ex.helpers || []).filter(h => ['pending', 'claimed', 'running'].includes(h.state));
     const canRun = ex.enabled && state.data && state.data.canControl;
-    const startingFor = repo => exActive.filter(h => h.repo === repo).length;
+    // Same rule as the scheduler: not started yet, or started after the repository's job list was fetched.
+    const listedAt = repo => ((ci.repos || []).find(r => r.repo === repo) || {}).listedAt || 0;
+    const startingFor = repo => (ex.helpers || []).filter(h => h.repo === repo && (['pending', 'claimed'].includes(h.state) || (h.busyAt && h.busyAt > listedAt(repo)))).length;
     const seenRepo = {};
     const queueRows = queue.map(j => {
       seenRepo[j.repo] = (seenRepo[j.repo] || 0) + 1;
       const covered = j.kind === 'homelab' && seenRepo[j.repo] <= startingFor(j.repo);
-      const btn = j.kind !== 'homelab' ? '' : covered ? '<span class="muted">starting…</span>'
+      const btn = j.kind !== 'homelab' || j.fromFork ? '' : covered ? '<span class="muted">starting…</span>'
         : canRun ? `<button class="btn small primary" data-ci-run="${esc(j.id)}" data-name="${esc(j.name)}" title="Start a runner for ${esc(j.repo.split('/')[1])} now, ahead of the queue and past the limit">▶ Run now</button>` : '';
       return `<tr><td>${ciRepo(j.repo)}</td><td class="wrap">${ciJob(j)}</td><td>${ciRef(j)}</td><td>${ciKind(j.kind)}${j.status !== 'queued' ? ` <span class="muted">${esc(j.status)}</span>` : ''}</td>
       <td class="num"><span class="${j.waitSec > 600 ? 'pct-warn' : ''}">${esc(ciShort(j.createdAt ? (Date.now() - j.createdAt) / 1000 : j.waitSec))}</span></td><td class="row-actions">${btn}</td></tr>`;

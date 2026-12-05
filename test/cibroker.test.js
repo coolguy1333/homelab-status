@@ -10,8 +10,10 @@ const ADMIN = 'github_pat_admin_secret';
 const BROKER = 'broker-secret';
 
 function fakeCi(queue, runners = []) {
-  const ci = { enabled: true, polls: 0, q: queue, r: runners, polledAt: 1000 };
-  ci.view = () => ({ queue: ci.q, runners: ci.r, polledAt: ci.polledAt });
+  const ci = { enabled: true, polls: 0, q: queue, r: runners, polledAt: 1000, runnersError: null };
+  // Like the real view: every repository is listed, whether or not it has jobs right now.
+  const repos = () => ['A', 'B', 'C', 'D'].map(x => ({ repo: `o/${x}`, listedAt: ci.polledAt, runnersError: ci.runnersError }));
+  ci.view = () => ({ queue: ci.q, runners: ci.r, polledAt: ci.polledAt, repos: repos() });
   ci.pollSoon = async () => { ci.polls++; };
   return ci;
 }
@@ -67,7 +69,7 @@ test('a job that started after the last poll still counts against its repository
   b.report({ id: h1.id, state: 'running' });   // busyAt = now (> polledAt): job 1 may still be in the stale queue
   await b.tick();
   assert.equal(gh.calls.length, 2);
-  tick(1000); ci.polledAt = 10 ** 9; ci.q = [job(2, 'A', 200)];  // fresh poll: job 1 gone, job 2 still covered
+  tick(1000); ci.polledAt = 200000; ci.q = [job(2, 'A', 200)];  // fresh fetch: job 1 gone, job 2 still covered
   await b.tick();
   assert.equal(gh.calls.length, 2);
 });
@@ -161,4 +163,47 @@ test('runners that are starting count toward the load until it shows them', asyn
   await b.claim({ load1: 10.5, cores: 8, memFreeMb: 4000 }, 0);     // 10.5, 11.5 start; 12.5 would not
   await b.tick();
   assert.equal(gh.calls.length, 2);
+});
+
+test('review fixes: a short job that ended before the next fetch does not get a second runner', async () => {
+  const { b, gh, tick } = make([job(1, 'A', 100)], { max: 5 });
+  await b.tick();
+  const [h] = (await b.claim({}, 0)).helpers;
+  tick(2000); b.report({ id: h.id, state: 'running' });
+  tick(3000); b.report({ id: h.id, state: 'done' });   // ended within 15 s: the queue is still the old one
+  await b.tick();
+  assert.equal(gh.calls.filter(c => c.method === 'POST').length, 1);
+});
+
+test('review fixes: launches at the same time get different slots and Run now can\'t double up', async () => {
+  const { b } = make([job(1, 'A', 100), job(2, 'B', 200)], { max: 1 });
+  const [x, y] = await Promise.all([b.tick(), b.promote(2, 'me')]);
+  const slots = b.active().map(h => h.slot);
+  assert.equal(new Set(slots).size, slots.length, `slots ${slots}`);
+  const { b: b2 } = make([job(1, 'A', 100)], { max: 0 + 1 });
+  const r = await Promise.allSettled([b2.promote(1, 'me'), b2.promote(1, 'me')]);
+  assert.equal(r.filter(x => x.status === 'fulfilled').length, 1);
+  void x; void y;
+});
+
+test('review fixes: no runner for fork PRs or jobs waiting for approval; failed starts back off', async () => {
+  const { b, gh } = make([job(1, 'A', 100, { fromFork: true }), job(2, 'B', 200, { status: 'waiting' }), job(3, 'C', 300)], { max: 5 });
+  await b.tick();
+  assert.deepEqual(gh.calls.filter(c => c.method === 'POST').map(c => c.url.match(/repos\/(o\/\w)/)[1]), ['o/C']);
+  const [h] = (await b.claim({}, 0)).helpers;
+  b.report({ id: h.id, state: 'failed', result: 'disk full' });
+  await b.tick();
+  assert.equal(gh.calls.filter(c => c.method === 'POST').length, 1, 'C waits 30 s before another try');
+});
+
+test('review fixes: a running runner gone from two later runner lists ends without a report', async () => {
+  const { b, ci, tick } = make([job(1, 'A', 100)], { max: 5 });
+  await b.tick();
+  const [h] = (await b.claim({}, 0)).helpers;
+  b.report({ id: h.id, state: 'running' });
+  ci.q = [];
+  tick(120e3); ci.polledAt = 10 ** 6; await b.tick();
+  assert.equal(b.active().length, 1);
+  tick(60e3); ci.polledAt = 2 * 10 ** 6; await b.tick();
+  assert.equal(b.active().length, 0);
 });
