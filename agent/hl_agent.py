@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.21.0"
+VERSION = "1.22.0"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -323,6 +323,32 @@ def node_name():
     return out.strip()
 
 
+_CPU_CACHE = {"t": 0, "node": None, "map": {}}
+
+
+def cluster_cpu(node):
+    """CPU use (0-1) of this node and its guests, keyed ("node", name) / ("lxc", vmid) / ("qemu", vmid).
+    Read from /cluster/resources, which pvestatd keeps up to date. The per-node calls (/nodes/X/status, /lxc, /qemu)
+    work CPU out from the change since the same process's previous sample, so a one-shot `pvesh` always gets 0.
+    Cached for 30 s, so collect() and collect_vms() share one call. Empty if it fails (the old values are kept)."""
+    c = _CPU_CACHE
+    if c["node"] == node and time.time() - c["t"] < 30:
+        return c["map"]
+    out = {}
+    try:
+        for r in ssh_json("pvesh get /cluster/resources --output-format json"):
+            if r.get("node") != node or r.get("cpu") is None:
+                continue
+            if r.get("type") == "node":
+                out[("node", node)] = r["cpu"]
+            elif r.get("type") in ("lxc", "qemu") and r.get("vmid") is not None:
+                out[(r["type"], int(r["vmid"]))] = r["cpu"]
+    except (RuntimeError, ValueError, TypeError) as e:
+        log(f"CPU use from /cluster/resources failed: {e}")
+    c.update(t=time.time(), node=node, map=out)
+    return out
+
+
 def collect(s):
     node = node_name()
     st = ssh_json(f"pvesh get /nodes/{node}/status --output-format json")
@@ -334,10 +360,11 @@ def collect(s):
     kl = kern.split()
     reboot = "REBOOT" in kl or (len(kl) >= 2 and kl[0] != kl[1] and "-pve" in kl[1])
 
+    cpu = cluster_cpu(node)
     mem = st.get("memory", {})
     host = {
         "node": node, "ip": CFG["host"],
-        "cpu": st.get("cpu"), "uptime": st.get("uptime"),
+        "cpu": cpu.get(("node", node), st.get("cpu")), "uptime": st.get("uptime"),
         "loadavg": st.get("loadavg"),
         "memory": {"total": mem.get("total"), "used": mem.get("used")},
         "kernel": (st.get("current-kernel") or {}).get("release") or (kl[0] if kl else None),
@@ -356,7 +383,7 @@ def collect(s):
         containers.append({
             "vmid": vmid, "name": c.get("name"), "status": c.get("status"),
             "onboot": onboot.get(vmid, False), "self": vmid == CFG.get("self_vmid"),
-            "cpu": c.get("cpu"), "mem": c.get("mem"), "maxmem": c.get("maxmem"),
+            "cpu": cpu.get(("lxc", vmid), c.get("cpu")), "mem": c.get("mem"), "maxmem": c.get("maxmem"),
             "disk": c.get("disk"), "maxdisk": c.get("maxdisk"), "uptime": c.get("uptime"),
             "updates": cs.get("updates"), "lastUpdate": cs.get("lastUpdate"),
         })
@@ -388,6 +415,7 @@ def collect_vms(node):
     rc, out = ssh("awk 'FNR==1{s=0} /^\\[/{s=1} !s && /^(onboot|agent|net[0-9]+):/{print FILENAME\":\"$0}' "
                   "/etc/pve/qemu-server/*.conf 2>/dev/null; true")
     conf = parse_vm_conf(out)
+    cpu = cluster_cpu(node)
     vms = []
     for v in qemu:
         if v.get("template"):
@@ -396,7 +424,7 @@ def collect_vms(node):
         c = conf.get(vmid, {})
         vms.append({
             "vmid": vmid, "name": v.get("name"), "status": v.get("status"), "onboot": c.get("onboot", False),
-            "cpu": v.get("cpu"), "cpus": v.get("cpus"), "mem": v.get("mem"), "maxmem": v.get("maxmem"),
+            "cpu": cpu.get(("qemu", vmid), v.get("cpu")), "cpus": v.get("cpus"), "mem": v.get("mem"), "maxmem": v.get("maxmem"),
             "maxdisk": v.get("maxdisk"), "uptime": v.get("uptime"),
             "guestAgent": c.get("agent", False), "macs": c.get("macs", []),
         })
@@ -563,6 +591,9 @@ def collect_slow(s, node, host, containers, force=False, vms=()):
 
 
 IGNORE_PORTS = {25, 111, 631, 5355}  # mail relay, rpcbind, cups, llmnr: noise, not services
+# Processes whose TCP ports are random (a new one on every restart) or desktop-only: monitoring them only leaves
+# a trail of stale checks behind. tailscaled's peerapi ports, KDE Connect.
+IGNORE_PROCS = {"tailscaled", "kdeconnectd"}
 
 # Status-site containers (UptimeMonitor / UptimeMonitor2) run um-ha: the app listens only on whichever one is
 # primary, so its port moves on every failover. It is left out of discovery and update health checks (the
@@ -738,6 +769,8 @@ def parse_listening(ss_out, skip=(), addrs=None):
             continue
         seen.add(port)
         m = re.search(r'users:\(\("([^"]+)"', line)
+        if m and m.group(1) in IGNORE_PROCS:
+            continue
         out.append((port, m.group(1) if m else None))
     return out
 
@@ -1969,7 +2002,9 @@ def cmd_task(tid):
 def parse_upgradable(out):
     pkgs = []
     for line in out.splitlines():
-        m = re.match(r"^(\S+?)/(\S+)\s+(\S+)\s+\S+\s+\[upgradable from:\s+(\S+)\]", line)
+        # Debian package names only (lowercase, digits, + - .): a name is passed to apt-get, so one that starts
+        # with "-" (which apt would read as an option) can never get through.
+        m = re.match(r"^([a-z0-9][a-z0-9+.-]*)/(\S+)\s+(\S+)\s+\S+\s+\[upgradable from:\s+(\S+)\]", line)
         if m:
             pkgs.append({"name": m.group(1), "suite": m.group(2), "new": m.group(3), "old": m.group(4),
                          "security": "security" in m.group(2)})

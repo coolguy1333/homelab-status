@@ -32,11 +32,11 @@ def load():
 class ListenFilter(unittest.TestCase):
     def test_only_ports_reachable_at_the_vm_address(self):
         ports = load().parse_listening(SS, addrs={"10.200.1.12"})
-        self.assertEqual(ports, [(22, "sshd"), (1716, "kdeconnectd"), (8080, "python3")])
+        self.assertEqual(ports, [(22, "sshd"), (8080, "python3")])   # kdeconnectd/tailscaled: IGNORE_PROCS
 
     def test_containers_unchanged_without_addrs(self):
         ports = [p for p, _ in load().parse_listening(SS)]
-        self.assertEqual(ports, [22, 1716, 41572, 35835, 8080])
+        self.assertEqual(ports, [22, 8080])
 
 
 class ViaHost(unittest.TestCase):
