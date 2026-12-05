@@ -908,6 +908,16 @@ const Dash = (() => {
       <td class="num">${r.avgQueueSec == null ? '<span class="muted">—</span>' : esc(ciShort(r.avgQueueSec))}</td>
       <td class="num">${r.homelabMinutes.toFixed(1)}</td><td class="num">${r.githubMinutes.toFixed(1)}</td></tr>`).join('');
   }
+  // Progress bar of a running job: from its usual run time (median of its last passing runs), else its steps.
+  function ciProg(p) {
+    if (!p) return '';
+    const label = p.basis === 'time'
+      ? (p.over ? `taking longer than usual (${ciShort(p.typicalSec)})` : `~${ciShort(p.leftSec)} left`)
+      : `step ${Math.min(p.steps.done + 1, p.steps.total)} of ${p.steps.total}`;
+    const title = [p.step ? `Now: ${p.step}` : '', p.steps ? `${p.steps.done} of ${p.steps.total} steps done` : '', p.typicalSec ? `usually takes ${ciShort(p.typicalSec)}` : ''].filter(Boolean).join(' · ');
+    return `<div class="ci-prog" title="${esc(title)}"><span class="meter ${p.over ? 'warn' : ''}"><span style="width:${Math.max(2, Math.min(100, Number(p.pct) || 0))}%"></span></span>`
+      + `<span class="meter-txt">${esc(String(p.pct))}%</span><span class="ci-prog-txt muted">${esc(label)}${p.step ? ` · ${esc(p.step)}` : ''}</span></div>`;
+  }
   const CI_STATS_HEAD = '<th>Jobs</th><th>Job-minutes</th><th>Passed</th><th>Failed</th><th>Pass rate</th><th>Avg queue wait</th><th>Homelab min</th><th>GitHub-hosted min</th>';
   function viewCi() {
     const ci = st.ci;
@@ -943,12 +953,12 @@ const Dash = (() => {
         <td><b>${esc(r.name)}</b><span class="sub-host muted">${ciRepo(r.repo)}</span></td>
         <td>${ciRepo(r.repo)}</td>
         <td>${state}</td>
-        <td class="wrap">${j ? ciJob(j) : r.busy ? '<span class="muted">job not seen yet</span>' : '<span class="muted">—</span>'}</td>
+        <td class="wrap">${j ? ciJob(j) + ciProg(j.progress) : r.busy ? '<span class="muted">job not seen yet</span>' : '<span class="muted">—</span>'}</td>
         <td>${j ? ciRef(j) : ''}</td>
         <td class="num">${j && j.startedAt ? esc(ciShort((Date.now() - j.startedAt) / 1000)) : ''}</td>
       </tr>`;
     }).join('');
-    const gh = (ci.github || []).map(j => `<tr><td>${ciRepo(j.repo)}</td><td class="wrap">${ciJob(j)}</td><td>${ciRef(j)}</td><td>${esc(j.runner || '—')}</td><td class="num">${j.startedAt ? esc(ciShort((Date.now() - j.startedAt) / 1000)) : ''}</td></tr>`).join('');
+    const gh = (ci.github || []).map(j => `<tr><td>${ciRepo(j.repo)}</td><td class="wrap">${ciJob(j)}${ciProg(j.progress)}</td><td>${ciRef(j)}</td><td>${esc(j.runner || '—')}</td><td class="num">${j.startedAt ? esc(ciShort((Date.now() - j.startedAt) / 1000)) : ''}</td></tr>`).join('');
     // The scheduler (lib/cibroker.js): one queue, oldest first, a fixed number of jobs at a time; "Run now" per job.
     const exActive = (ex.helpers || []).filter(h => ['pending', 'claimed', 'running'].includes(h.state));
     const canRun = ex.enabled && state.data && state.data.canControl;
@@ -965,7 +975,7 @@ const Dash = (() => {
     const exState = h => h.state === 'running' ? '<span class="pct-warn">running</span>' : h.state === 'pending' ? '<span class="muted">waiting for the runner machine</span>'
       : h.state === 'claimed' ? '<span class="muted">starting</span>' : h.state === 'failed' ? '<span class="pct-bad">failed</span>' : '<span class="pct-good">done</span>';
     const exRows = (ex.helpers || []).slice(0, 15).map(h => `<tr><td>${exState(h)}</td><td><b>${esc(h.name)}</b></td><td>${ciRepo(h.repo)}</td>
-      <td class="wrap">${h.ran ? (h.ran.url ? `<a href="${esc(h.ran.url)}" target="_blank" rel="noopener noreferrer">${esc(h.ran.name)}</a>` : esc(h.ran.name)) : h.job ? `<span class="muted">for</span> ${esc(h.job.name)}` : ''}</td>
+      <td class="wrap">${h.ran ? (h.ran.url ? `<a href="${esc(h.ran.url)}" target="_blank" rel="noopener noreferrer">${esc(h.ran.name)}</a>` : esc(h.ran.name)) : h.job ? `<span class="muted">for</span> ${esc(h.job.name)}` : ''}${h.state === 'running' ? ciProg(((runners.find(r => r.repo === h.repo && r.name === h.name) || {}).job || {}).progress) : ''}</td>
       <td>${h.reason === 'manual' ? `Run now${h.by ? ` <span class="muted">· ${esc(h.by)}</span>` : ''}` : 'queue'}</td>
       <td class="wrap muted">${esc(h.result || '')}</td><td><span title="${esc(fmtDate(h.createdAt))}">${esc(ago(h.createdAt))}</span></td></tr>`).join('');
     const exNote = !ex.enabled ? `Scheduler off (each repository's runner takes its own jobs): ${esc(ex.reason || '')}.`
