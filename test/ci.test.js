@@ -489,3 +489,24 @@ test('the nav has a Local CI tab and a page section', () => {
   assert.match(src, /const VIEWS = \[[^\]]*'ci'/);
   assert.match(src, /ci: viewCi \}\[view\]/);
 });
+
+test('progress of a running job: from its usual time, else its steps; never 100 % while it runs', () => {
+  const { jobProgress } = require('../lib/ci');
+  const now = 1_000_000;
+  const done = (d, conclusion = 'success') => ({ repo: 'o/A', workflow: 'ci', name: 'test', conclusion, startedAt: 1000, completedAt: 1000 + d * 1000 });
+  const run = { repo: 'o/A', workflow: 'ci', name: 'test', status: 'in_progress', startedAt: now - 30e3, stepsTotal: 8, stepsDone: 2, step: 'npm test' };
+  const p = jobProgress(run, [done(50), done(60), done(70), done(5, 'failure')], now);
+  assert.equal(p.basis, 'time');
+  assert.equal(p.typicalSec, 60);          // median of the passing runs; the failed one is ignored
+  assert.equal(p.pct, 50);
+  assert.equal(p.leftSec, 30);
+  assert.equal(p.step, 'npm test');
+  const late = jobProgress({ ...run, startedAt: now - 300e3 }, [done(60)], now);
+  assert.equal(late.pct, 99);
+  assert.equal(late.over, true);
+  const fresh = jobProgress(run, [], now);
+  assert.equal(fresh.basis, 'steps');
+  assert.equal(fresh.pct, 25);
+  assert.equal(jobProgress({ ...run, status: 'queued' }, [], now), null);
+  assert.equal(jobProgress({ ...run, stepsTotal: undefined }, [], now), null);
+});
