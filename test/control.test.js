@@ -164,3 +164,21 @@ test('ADMIN_EMAILS empty: everyone Access lets in can view, nobody can control',
   assert.equal(infra.agents.flatMap(a => a.tasks || []).length, 0);
   assert.match(s.log(), /Nobody can send agents work until ADMIN_EMAILS is set/);
 });
+
+test('review fixes: __proto__-style ids never reach an object; webhook URLs only for people who can control', async t => {
+  const s = await startServer({ ADMIN_EMAILS: 'owner@example.com' });
+  t.after(() => s.stop());
+  for (const p of ['/api/infra/chats/__proto__/rename', '/api/infra/chats/constructor/rename']) {
+    const r = await s.call('POST', p, { body: { title: 'x' }, headers: asUser('owner@example.com') });
+    assert.equal(r.status, 404, p);
+  }
+  assert.equal(({}).title, undefined, 'Object.prototype untouched');
+  const put = await s.call('PUT', '/api/settings', { body: { webhooks: 'https://discord.com/api/webhooks/123/supersecret' }, headers: asUser('owner@example.com') });
+  assert.equal(put.status, 200);
+  const owner = await s.call('GET', '/api/settings', { headers: asUser('owner@example.com') });
+  assert.deepEqual(owner.body.webhooks, ['https://discord.com/api/webhooks/123/supersecret']);
+  const token = await s.call('GET', '/api/settings', { headers: asToken });
+  assert.deepEqual(token.body.webhooks, ['https://discord.com/…']);
+  const exp = await s.call('GET', '/api/export', { headers: asToken });
+  assert.ok(!JSON.stringify(exp.body).includes('supersecret'));
+});
