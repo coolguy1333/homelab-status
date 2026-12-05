@@ -202,18 +202,77 @@ function removeMonitor(m) {
 
 // Public hostnames served by the agents' Cloudflare tunnels become HTTP monitors automatically.
 // Deleting one of those monitors remembers the hostname so it isn't added back.
+// A hostname that no agent has reported for AUTO_GONE_MS (taken out of the tunnel, or a site that is gone) loses
+// its auto-added monitor again; it isn't dismissed, so it comes back if the hostname does. When each hostname was
+// last reported, and when each agent last sent a non-empty list, are kept in DATA_DIR/auto-seen.json.
+const AUTO_GONE_MS = 24 * 3600e3;
+const AUTO_SEEN_FILE = path.join(DATA_DIR, 'auto-seen.json');
+const autoSeen = (() => {
+  try {
+    const d = JSON.parse(fs.readFileSync(AUTO_SEEN_FILE, 'utf8'));
+    return { hosts: d.hosts && typeof d.hosts === 'object' ? d.hosts : {}, agents: d.agents && typeof d.agents === 'object' ? d.agents : {} };
+  } catch { return { hosts: {}, agents: {} }; }
+})();
+function saveAutoSeen() {
+  const cutoff = Date.now() - 30 * 86400e3;
+  for (const [h, t] of Object.entries(autoSeen.hosts)) if (t < cutoff) delete autoSeen.hosts[h];
+  try { fs.writeFileSync(`${AUTO_SEEN_FILE}.tmp`, JSON.stringify(autoSeen)); fs.renameSync(`${AUTO_SEEN_FILE}.tmp`, AUTO_SEEN_FILE); } catch (err) { console.error('[infra] saving auto-seen.json failed:', err.message); }
+}
+const HOSTNAME_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+
+// Auto-added monitors whose hostname has not been reported for a day. Nothing is removed while any agent that
+// has reported hostnames before has gone quiet for over an hour (its tunnel discovery may be broken, not the
+// hostnames gone), for hostnames WebManager still serves, for paused monitors, or when more than half (and more
+// than 2) would go at once.
+function pruneAutoMonitors(now = Date.now()) {
+  const quiet = Object.entries(autoSeen.agents).filter(([name, t]) => now - t > 3600e3 && infra.tokens.has(name));
+  if (quiet.length) return 0;
+  const served = new Set(Object.values(webmanager.siteHosts || {}).flatMap(x => x.hostnames || []));
+  const auto = store.monitors.filter(m => m.autoHost && m.autoBy);
+  let seenChanged = false;
+  const gone = auto.filter(m => {
+    if (m.paused || served.has(m.autoHost)) return false;
+    if (!autoSeen.hosts[m.autoHost]) { autoSeen.hosts[m.autoHost] = now; seenChanged = true; return false; } // a day's grace
+    return now - autoSeen.hosts[m.autoHost] > AUTO_GONE_MS;
+  });
+  if (seenChanged) saveAutoSeen();
+  if (!gone.length) return 0;
+  if (gone.length > 2 && gone.length > auto.length / 2) {
+    console.warn(`[infra] ${gone.length} of ${auto.length} auto-added monitors have not been reported for a day: not removing them all at once (check the agents' tunnel discovery)`);
+    return 0;
+  }
+  for (const m of gone) {
+    removeMonitor(m);
+    delete autoSeen.hosts[m.autoHost];
+    console.log(`[infra] Removed monitor "${m.name}": no agent has reported ${m.autoHost} for over ${AUTO_GONE_MS / 3600e3} h`);
+  }
+  store.saveMonitors(); store.saveTombstones(); saveAutoSeen(); statusCache.clear();
+  return gone.length;
+}
+
 infra.onPublic = (list, agent) => {
+  const now = Date.now();
   const dismissed = new Set(store.settings.autoDismissed || []);
   const norm = u => String(u || '').toLowerCase().replace(/\/+$/, '');
-  let added = 0;
-  for (const item of list.slice(0, 200)) {
+  let added = 0, renamed = 0;
+  const reported = list.slice(0, 200);
+  for (const item of reported) {
     const host = String(item && item.host || '').toLowerCase();
-    if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(host) || dismissed.has(host)) continue;
-    const target = /^https?:\/\//.test(item.url || '') ? String(item.url) : `https://${host}/`;
+    if (!HOSTNAME_RE.test(host)) continue;
+    autoSeen.hosts[host] = now;
+    if (dismissed.has(host)) continue;
+    let target = `https://${host}/`;
+    if (/^https?:\/\//.test(item.url || '')) {
+      try { const u = new URL(String(item.url)); if (u.hostname === host) target = u.href; } catch { /* keep the default */ }
+    }
     const existing = store.monitors.find(m => m.autoHost === host || norm(m.target) === norm(target));
     if (existing) {
-      // A tunnel hostname that turns out to be a WebManager site: give it the site's name.
-      if (existing.autoHost && item.name && existing.name === host) { existing.name = `${String(item.name).slice(0, 80)} (${host})`; store.saveMonitors(); }
+      // Keep an auto-added monitor's name in step with its WebManager site (also after the site is renamed),
+      // unless you renamed the monitor yourself (then it no longer has the "Name (host)" form).
+      const want = item.name ? `${String(item.name).slice(0, 80)} (${host})` : null;
+      if (existing.autoHost && want && existing.name !== want && (existing.name === host || existing.name.endsWith(` (${host})`))) {
+        existing.name = want; existing.updatedAt = now; renamed++;
+      }
       continue;
     }
     if (store.monitors.length >= 1000) break;
@@ -223,7 +282,12 @@ infra.onPublic = (list, agent) => {
     scheduler.schedule(m, 1000 + added * 400);
     added++;
   }
-  if (added) { store.saveMonitors(); statusCache.clear(); console.log(`[infra] Added ${added} monitor(s) for tunnel hostnames reported by ${agent}`); }
+  if (reported.length) autoSeen.agents[agent] = now;
+  saveAutoSeen();
+  if (added || renamed) { store.saveMonitors(); statusCache.clear(); }
+  if (added) console.log(`[infra] Added ${added} monitor(s) for tunnel hostnames reported by ${agent}`);
+  if (renamed) console.log(`[infra] Renamed ${renamed} auto-added monitor(s) after their WebManager site`);
+  if (reported.length) pruneAutoMonitors(now);
 };
 
 // Drop history left behind by deleted monitors or peers removed from PEERS.
