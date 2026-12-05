@@ -11,6 +11,7 @@ Claude can read everything the dashboard shows through a read-only connector at 
 | **Updates** | A live progress bar while an update runs, approvals (host updates and reboots, held-back updates), the nightly schedule per host (everything low-risk, or **security updates only**), run history, "run now", and per-container "security only" / "update all" |
 | **Backups** | Proxmox backup jobs, the last backup per container (age, size, PBS verification), failed runs, and snapshots |
 | **Uptime** | Public monitors (tunnel hostnames and WebManager sites are added automatically) and internal services found inside containers and VMs, checked on the LAN |
+| **Local CI** | GitHub Actions on the self-hosted runners: every runner (online/offline, busy, the job it runs now), the queue and wait times, the last 50 jobs (homelab or GitHub-hosted), 14-day stats (jobs, job-minutes, pass rate, queue wait) and the runner container's CPU, memory and disk. Read only; needs `GITHUB_CI_TOKEN` ([docs/CONFIGURATION.md](docs/CONFIGURATION.md#local-ci-github-actions)) |
 | **Ask agents** | A chat inbox: questions and fix requests to one host's agent, or to every agent at once (**Datacenter**, one combined answer). Follow-ups remember the conversation; messages can be copied, asked again, cancelled or deleted |
 | **Activity** | Everything the agents did or noticed |
 | **Logs** | Each update run step by step (apt output included) with a live view while it runs, and the agents' own log (search, filter, copy, download) |
@@ -44,6 +45,7 @@ Add this repository as a source, choose **Deploy as an app**, then set the varia
 | `CONTROL_API_TOKEN` | optional: `1` lets the API token control too, for scripts (off by default; logs a warning when on) |
 | `AGENT_TOKENS` | `connector1:<token>,connector2:<token>`. Each token is in `/home/agent/agent/config.json` on its connector |
 | `PUBLIC_DASHBOARD` | `false` (default): everything requires signing in |
+| `GITHUB_CI_TOKEN` | optional: fine-grained GitHub token, read-only **Actions**, **Administration** and **Metadata** on all repositories, for the **Local CI** page. Same value on both status containers |
 | `NOTIFY_WEBHOOK_URL` | optional Discord/Slack/ntfy for alerts (agent offline, rollbacks, approvals) |
 
 Then point each agent at the site (on each connector, as root):

@@ -28,6 +28,7 @@ const { OAuthStore, DEFAULT_REDIRECTS } = require('./lib/oauth');
 const { Connector } = require('./lib/connector');
 const { createTools } = require('./lib/mcp');
 const { WebManagerFeed, monitorMatches } = require('./lib/webmanager');
+const { LocalCI } = require('./lib/ci');
 
 const truthy = v => /^(1|true|yes|on)$/i.test(String(v || '').trim());
 
@@ -137,6 +138,15 @@ const webmanager = new WebManagerFeed(DATA_DIR, {
     if (monitorsChanged) { store.saveMonitors(); store.saveTombstones(); statusCache.clear(); }
   },
 });
+// Local CI: GitHub Actions runners, queue, recent jobs and stats (GITHUB_CI_TOKEN; unset = idle, the page says so).
+const ci = new LocalCI(DATA_DIR, {
+  token: process.env.GITHUB_CI_TOKEN,
+  pollMs: process.env.GITHUB_CI_POLL_MS,
+  apiUrl: process.env.GITHUB_API_URL,
+  runnerCt: process.env.GITHUB_CI_RUNNER_CT,
+  timeZone: process.env.GITHUB_CI_TIMEZONE || process.env.TZ,
+  startDelayMs: process.env.GITHUB_CI_START_DELAY_MS ? Number(process.env.GITHUB_CI_START_DELAY_MS) : undefined,
+});
 if (!webmanager.enabled && (process.env.WEBMANAGER_STATUS_URLS || process.env.WEBMANAGER_STATUS_TOKEN)) {
   console.warn('[webmanager] Set both WEBMANAGER_STATUS_URLS and WEBMANAGER_STATUS_TOKEN to show WebManager\'s status feed (one of them is missing, so it stays off).');
 }
@@ -146,7 +156,7 @@ if (MCP_ENABLED && PUBLIC_URL) {
   oauth = new OAuthStore(DATA_DIR, { redirectAllowlist: MCP_REDIRECT_ALLOWLIST, isAllowed: email => auth.isAllowedGrant(email) });
   connector = new Connector({
     publicUrl: PUBLIC_URL, auth, oauth, version: VERSION,
-    tools: createTools({ store, infra, webmanager, version: VERSION, umHaUrl: UM_HA_URL }),
+    tools: createTools({ store, infra, webmanager, ci, version: VERSION, umHaUrl: UM_HA_URL }),
     clientIp: req => clientIp(req), isSecure: req => isSecure(req),
   });
 }
@@ -840,6 +850,12 @@ async function handleApi(req, res, url) {
     return send(res, 200, { ...webmanager.view(), serverTime: Date.now() });
   }
 
+  // Local CI (GitHub Actions): signed-in only, like /api/infra. The token never leaves the server.
+  if (p === '/api/ci' && method === 'GET') {
+    if (needAuth()) return;
+    return send(res, 200, { ...ci.view(), serverTime: Date.now() });
+  }
+
   // ---- the status servers themselves (um-ha pair): see both, update either, from this one
   if (p === '/api/servers' && method === 'GET') {
     if (needAuth()) return;
@@ -953,6 +969,7 @@ server.listen(PORT, HOST, () => {
   if (PEER_URLS.length) peerHub.start();
   infra.start();
   webmanager.start();
+  ci.start();
   setInterval(() => store.saveHistory(), 30e3).unref();
 
   const shown = HOST === '0.0.0.0' || HOST === '::' ? 'localhost' : HOST;
@@ -961,6 +978,7 @@ server.listen(PORT, HOST, () => {
   console.log(`Data directory: ${DATA_DIR}`);
   console.log(`Monitoring ${store.monitors.length} target(s).`);
   console.log(infra.enabled ? `Infrastructure agents: ${[...infra.tokens.keys()].join(', ')}` : 'Infrastructure agents: none (set AGENT_TOKENS)');
+  if (!ci.enabled) console.log('Local CI: off (set GITHUB_CI_TOKEN to show GitHub Actions runners and jobs)');
   if (PEER_URLS.length) console.log(`Federated with ${PEER_URLS.length} peer server(s): ${PEER_URLS.join(', ')} (monitor sync ${SYNC_MONITORS ? 'on' : 'off - set PEER_TOKEN'})`);
   const m = auth.methods();
   if (m.password) console.log(`Sign-in: the admin password (AUTH_MODE=password)${m.cloudflare ? `, and Cloudflare Access (${m.team})` : ''}`);
@@ -987,6 +1005,7 @@ function shutdown(signal) {
   peerHub.stop();
   infra.stop();
   webmanager.stop();
+  ci.stop();
   if (oauth) { oauth.stop(); oauth.save(); }
   store.saveHistory(true);
   selfTracker.shutdown();
