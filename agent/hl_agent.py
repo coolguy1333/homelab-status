@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.20.1"
+VERSION = "1.21.0"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -1148,6 +1148,47 @@ def autofix(s, host, containers):
                 event("warn", f"Host storage {x['name']} is {x['used'] / x['total'] * 100:.0f}% full", s)
 
 
+BACKUP_PLAN_FILE = "/var/lib/backup-plan/status.json"
+
+
+def backup_plan_checks(s, where, run):
+    """Results of the backup plan's own checks (host settings backup, weekly restore test, ...) that scripts on a
+    machine write to /var/lib/backup-plan/status.json as {name: {ok, at (epoch s), max_age_h, msg}}.
+    A failed result alerts once (per result), a result older than max_age_h alerts at most once a day, and a check
+    that is OK again after failing says so. `where` names the machine; `run(cmd)` returns (rc, stdout)."""
+    rc, out = run(f"cat {BACKUP_PLAN_FILE} 2>/dev/null || echo '{{}}'")
+    if rc != 0:
+        log(f"backup plan status on {where}: {out[-200:]}")
+        return
+    try:
+        data = json.loads(out or "{}")
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+    except ValueError as e:
+        if cooled(s, f"planbad:{where}", 86400):
+            event("warn", f"{where}: unreadable backup plan status ({BACKUP_PLAN_FILE}): {e}", s)
+        return
+    seen = s.setdefault("planFailed", {})
+    now = now_ms()
+    for name, r in sorted(data.items()):
+        if not isinstance(r, dict):
+            continue
+        key, label = f"{where}:{name}", str(name).replace("-", " ")
+        at = int(r.get("at") or 0) * 1000
+        if not r.get("ok"):
+            if seen.get(key) != at:
+                seen[key] = at
+                event("error", f"{where}: {label} failed: {r.get('msg') or 'no details'}", s)
+        elif key in seen and at > seen[key]:
+            seen.pop(key)
+            event("info", f"{where}: {label} is OK again: {r.get('msg') or ''}".rstrip(": "), s)
+        max_h = r.get("max_age_h")
+        if isinstance(max_h, (int, float)) and max_h > 0 and at and now - at > max_h * 3600e3:
+            if cooled(s, f"planage:{key}", 86400):
+                event("warn", f"{where}: {label} last ran {round((now - at) / 3600e3)} h ago "
+                              f"(expected at least every {max_h:g} h)", s)
+
+
 def queue_internal_task(s, text):
     tid = "i" + secrets.token_hex(5) + "0"
     s["tasks"][tid] = {"id": tid, "text": text, "by": "agent (auto-fix)", "status": "running", "output": "", "t": now_ms(),
@@ -1371,6 +1412,16 @@ def cmd_report(send=True):
             host = dict(host, unreachable=True)
         else:
             autofix(s, host, containers)
+            try:
+                backup_plan_checks(s, host.get("node") or CFG["host"], lambda c: ssh(c, 30, stdout_only=True))
+            except Exception as e:
+                log(f"backup plan checks: {e}")
+        if pbs_owner():
+            try:
+                backup_plan_checks(s, (s.get("pbsHost") or {}).get("name") or CFG["pbs"].get("name") or "backup server",
+                                   lambda c: ssh(c, 30, stdout_only=True, host=CFG["pbs"]["server"]))
+            except Exception as e:
+                log(f"backup server plan checks: {e}")
         if pbs_owner() and now_ms() - (s.get("pbsHost") or {}).get("t", 0) > 30 * 60e3:
             try:
                 pbs_host_status(s)
