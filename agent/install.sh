@@ -89,6 +89,7 @@ with os.fdopen(fd, "w") as f:
 os.replace(path + ".tmp", path)
 EOF
 chown agent:agent "$A/config.json"; chmod 600 "$A/config.json"
+rm -f "$A/CLAUDE.md"   # never write through a link someone left there
 render_claude_md "$A/config.json" "$HERE/CLAUDE.md.tmpl" > "$A/CLAUDE.md"
 chown agent:agent "$A/CLAUDE.md"
 
@@ -162,8 +163,10 @@ DNS=$(awk '/^nameserver/{print $2}' /etc/resolv.conf | grep -E '^[0-9.]+$' | pas
 # This container's own LAN subnet (e.g. 192.168.10.0/24). Tunnels (cloudflared, playit) on the connectors
 # forward to services there, so the subnet stays reachable; every other private network is blocked.
 LAN=$(ip -4 -o route show scope link dev eth0 2>/dev/null | awk '{print $1}' | grep -E '^[0-9.]+/[0-9]+$' | head -1)
-LAN_RULE=""
-[ -n "$LAN" ] && LAN_RULE="ip daddr $LAN accept"
+# 192.168.10.0/24 (the servers' LAN) is always allowed, even if eth0 had no route yet when this ran.
+LAN_RULE="ip daddr 192.168.10.0/24 accept"
+[ -n "$LAN" ] && [ "$LAN" != 192.168.10.0/24 ] && LAN_RULE="$LAN_RULE
+    ip daddr $LAN accept"
 DNS_RULES=""
 [ -n "$DNS" ] && DNS_RULES="ip daddr { $DNS } meta l4proto { udp, tcp } th dport 53 accept"
 cat > /etc/nftables.conf <<EOF
