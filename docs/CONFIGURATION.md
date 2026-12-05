@@ -44,6 +44,11 @@ Set them in your shell, in Docker/Compose, in `/etc/uptime-monitor.env` (systemd
 | `GITHUB_CI_POLL_MS` | `60000` | How often GitHub is asked, in ms (at least 30000). |
 | `GITHUB_CI_RUNNER_CT` | `gh-runner` | The container the runners live in, as the agents report it: its name or ID, optionally `HOST/` first (e.g. `HELP/220`). Its CPU, memory and disk are shown on the Local CI page. |
 | `GITHUB_CI_TIMEZONE` | `TZ`, else `UTC` | IANA time zone (e.g. `America/Chicago`) for the Local CI page's days and 14-day window, so "today" matches your clock. An unknown name falls back to UTC. |
+| `GITHUB_CI_ADMIN_TOKEN` | | Fine-grained GitHub token with **Administration: Read and write** on all repositories, for the [CI scheduler](#ci-scheduler-one-queue-oldest-first) (secret). Used only to register one-shot runners and delete them; never saved, logged or shown. Unset = no scheduler (each repository's runner takes its own jobs). |
+| `CI_BROKER_TOKEN` | | Shared secret between this server and `gh-runner-broker` on the runner machine (secret). Both this and `GITHUB_CI_ADMIN_TOKEN` must be set for the scheduler. |
+| `CI_MAX_CONCURRENT` | `16` | Most scheduled jobs at once ("Run now" may go 4 past it). |
+| `CI_MAX_LOAD` | `12` | Start another job only while the runner machine's 1-minute load average is below this (runners still starting count as 1 each). |
+| `CI_MIN_FREE_MB` | `1536` | ...and while at least this much memory + free swap is available there. |
 
 **Changing the API token:** set `ADMIN_PASSWORD` and restart, or edit `admin-password.txt` and restart.
 
@@ -319,6 +324,33 @@ rounds each job up to a whole minute).
 
 A token without **Administration** still shows jobs and the queue; the page says which repositories can't list
 runners.
+
+### CI scheduler: one queue, oldest first
+
+A personal GitHub account can only register runners per repository, so each repository has its own always-on runner:
+every repository runs a job at the same time (an 8-core runner machine ends up with 15+ jobs), while a busy
+repository's jobs wait behind each other and GitHub picks which goes next. With `GITHUB_CI_ADMIN_TOKEN` and
+`CI_BROKER_TOKEN` set, this server schedules the jobs itself:
+
+- One queue for every repository, **oldest job first**. A job starts while fewer than `CI_MAX_CONCURRENT` (16) run
+  and the runner machine has room (load under `CI_MAX_LOAD`, memory + swap over `CI_MIN_FREE_MB`), so light jobs fill
+  all the places and heavy ones (browser tests) hold it near the core count. Each job gets a fresh one-shot runner
+  registered for its repository just for that job; one repository can use every place.
+- **Run now** on a queued job (control users) starts it straight away, past the limits.
+- Inside one repository GitHub decides which of its queued jobs a new runner takes (normally the oldest), so the
+  order between repositories is exact and inside one repository it is GitHub's.
+- The runner machine never holds a GitHub token. Its broker (`deploy/ci-broker/gh-runner-broker`, a systemd service
+  on CT 220) long-polls `POST /api/agent/ci/claim` with `CI_BROKER_TOKEN`, gets single-use just-in-time runner configs,
+  runs each in a fresh folder (`RUNNER_SLOT` 100-199) and reports back. While it can reach this server it parks the
+  always-on runners whenever they're idle; if it can't for 5 minutes it starts them all again, so CI never stops.
+  A one-shot runner that got no job is stopped after 10 minutes and its registration deleted.
+
+Set up: create the admin token (resource owner your account, All repositories, **Administration: Read and write**),
+pick a random `CI_BROKER_TOKEN` (`openssl rand -hex 32`), put both in `/etc/uptime-monitor.env` on both status
+containers, then on the runner machine as root: `cd deploy/ci-broker && echo "$CI_BROKER_TOKEN" | bash install.sh
+https://upt.webmgr.dev`. `/api/agent/` is already outside Cloudflare Access (the agents use it). Dependabot jobs use
+the scheduler too once a repository has **Settings → Advanced Security → Dependabot on self-hosted runners** turned on
+(the one-shot runners carry the `dependabot` label).
 
 ## Data files and retention
 

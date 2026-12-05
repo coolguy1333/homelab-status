@@ -373,7 +373,8 @@ test('/api/ci is for signed-in users only; the token is never in any answer, fil
   const asToken = { authorization: 'Bearer api-token-ci-tests' };
   let r;
   for (let i = 0; i < 100; i++) {
-    try { r = await call('/api/ci', asToken); if (r.status === 200 && r.text.includes('homelab-site-1')) break; } catch { /* starting */ }
+    // Wait for a whole poll: the repositories fill in one by one while it runs.
+    try { r = await call('/api/ci', asToken); if (r.status === 200 && JSON.parse(r.text).polledAt) break; } catch { /* starting */ }
     await new Promise(res => setTimeout(res, 100));
   }
   assert.equal(r.status, 200, log);
