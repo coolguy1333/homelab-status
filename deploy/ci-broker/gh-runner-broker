@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""gh-runner-broker: runs Local CI jobs on this runner machine (CT 220) in the order homelab-status gives them.
+
+homelab-status keeps one queue for every repository (oldest job first, CI_MAX_CONCURRENT at a time, plus "Run now").
+For each job it asks GitHub for a single-use just-in-time runner config. This broker long-polls the site for those
+configs (POST /api/agent/ci/claim, Bearer CI_BROKER_TOKEN), starts each one-shot runner in a fresh folder, and reports
+when it got its job and when it ended (POST /api/agent/ci/report). It holds no GitHub token.
+
+While the site is reachable it parks the always-on per-repository runners (actions.runner.* services) whenever they
+are idle, so they don't take jobs out of order. If the site can't be reached for FALLBACK_AFTER seconds it starts
+them all again, so CI keeps working without the scheduler.
+
+Config: /etc/gh-runner-broker.env (root, 0600): SITE_URL=https://upt.webmgr.dev  CI_BROKER_TOKEN=...
+Runs as root (systemd gh-runner-broker.service); runners run as the user `runner`.
+"""
+import glob
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+import urllib.error
+import urllib.request
+
+VERSION = "1.1.0"
+ENV_FILE = "/etc/gh-runner-broker.env"
+CACHE = "/opt/actions-runner"                 # runner release tarballs (gh-runner-add keeps the newest here)
+TEMPLATES = "/home/runner/jit-template"       # one extracted copy per runner version
+JOBS = "/home/runner/jit"                     # one folder per one-shot runner, removed when it ends
+RUNNERS = "/home/runner/runners"              # the always-on runners (gh-runner-add)
+IDLE_KILL = 10 * 60                           # a one-shot runner that got no job in this long is stopped
+MAX_JOB = 6 * 3600                            # and none runs longer than this
+FALLBACK_AFTER = 5 * 60                       # site unreachable this long: the always-on runners take jobs again
+PATH_LINE = "/home/runner/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+
+lock = threading.Lock()
+running = {}          # helper id -> {"proc", "dir", "name"}
+state = {"last_ok": time.time(), "fallback": False}
+
+
+def log(msg):
+    print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}", flush=True)
+
+
+def load_env():
+    env = {}
+    with open(ENV_FILE) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env[k.strip()] = v.strip().strip('"').strip("'")
+    if not env.get("SITE_URL") or not env.get("CI_BROKER_TOKEN"):
+        sys.exit(f"{ENV_FILE} needs SITE_URL and CI_BROKER_TOKEN")
+    return env.get("SITE_URL").rstrip("/"), env["CI_BROKER_TOKEN"]
+
+
+SITE, TOKEN = load_env()
+
+
+def post(path, body, timeout):
+    req = urllib.request.Request(f"{SITE}{path}", data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {TOKEN}",
+                                          "User-Agent": f"gh-runner-broker/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode() or "{}")
+
+
+def machine():
+    """1-minute load, core count and available memory, sent with every claim so the site starts jobs only while
+    there is room."""
+    out = {"cores": os.cpu_count()}
+    try:
+        out["load1"] = os.getloadavg()[0]
+    except OSError:
+        pass
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    out["memFreeMb"] = int(line.split()[1]) / 1024
+                elif line.startswith("SwapFree:"):
+                    out["swapFreeMb"] = int(line.split()[1]) / 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return out
+
+
+def report(hid, st, result=None):
+    for _ in range(3):
+        try:
+            post("/api/agent/ci/report", {"id": hid, "state": st, "result": result}, 20)
+            return
+        except (OSError, ValueError) as e:
+            log(f"report {hid} {st} failed: {e}")
+            time.sleep(5)
+
+
+# ------------------------------------------------------------ the always-on runners
+def services():
+    out = subprocess.run(["systemctl", "list-units", "--all", "--no-legend", "--plain", "actions.runner.*.service"],
+                         capture_output=True, text=True).stdout
+    return [line.split()[0] for line in out.splitlines() if line.strip()]
+
+
+def svc_dir(unit):
+    """The runner folder of a service (svc.sh writes it into the unit's WorkingDirectory)."""
+    out = subprocess.run(["systemctl", "show", "-p", "WorkingDirectory", "--value", unit], capture_output=True, text=True).stdout.strip()
+    return out or None
+
+
+def busy_dirs():
+    """Runner folders with a job running right now (a Runner.Worker process whose binary lives there)."""
+    dirs = set()
+    for exe in glob.glob("/proc/[0-9]*/cmdline"):
+        try:
+            with open(exe, "rb") as f:
+                cmd = f.read().split(b"\0")[0].decode(errors="replace")
+        except OSError:
+            continue
+        if cmd.endswith("/bin/Runner.Worker"):
+            dirs.add(cmd[: -len("/bin/Runner.Worker")])
+    return dirs
+
+
+def park_idle():
+    """Stop the always-on runners that are idle (a busy one finishes its job first and is parked next time)."""
+    busy = busy_dirs()
+    parked = 0
+    for unit in services():
+        active = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True).stdout.strip() == "active"
+        if not active:
+            parked += 1
+            continue
+        d = svc_dir(unit)
+        # Checked again right before stopping: it may have picked up a job since the first look.
+        if d and d not in busy and d not in busy_dirs():
+            subprocess.run(["systemctl", "stop", unit], capture_output=True)
+            log(f"parked {unit}")
+            parked += 1
+    return parked
+
+
+def unpark_all():
+    for unit in services():
+        subprocess.run(["systemctl", "start", unit], capture_output=True)
+    log("fallback: started every always-on runner (the site is not reachable)")
+
+
+# ------------------------------------------------------------ one-shot runners
+def template():
+    """A ready runner folder for the newest cached release (extracted once, then hard-linked per job)."""
+    tgzs = sorted(glob.glob(f"{CACHE}/actions-runner-linux-x64-*.tar.gz"),
+                  key=lambda p: [int(x) for x in re.findall(r"\d+", os.path.basename(p))])
+    if not tgzs:
+        raise RuntimeError(f"no runner release in {CACHE} (gh-runner-add downloads one)")
+    ver = re.search(r"x64-(.+)\.tar\.gz$", tgzs[-1]).group(1)
+    dest = f"{TEMPLATES}/{ver}"
+    if not os.path.isfile(f"{dest}/run.sh"):
+        tmp = f"{dest}.part"
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp)
+        with tarfile.open(tgzs[-1]) as t:
+            t.extractall(tmp, filter="data")
+        subprocess.run(["chown", "-R", "runner:runner", TEMPLATES], check=True)
+        os.rename(tmp, dest)
+        log(f"runner template {ver} ready")
+    return dest
+
+
+def start(h):
+    try:
+        hid, slot, name, jit = h["id"], int(h["slot"]), str(h["name"])[:64], h["jit"]
+        if not isinstance(hid, str) or not re.fullmatch(r"h[a-f0-9]{12}", hid) or not 100 <= slot <= 199 or not isinstance(jit, str):
+            raise ValueError("bad id, slot or config")
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        log(f"refusing a bad runner entry: {e}")
+        return
+    with lock:
+        if hid in running:   # handed out twice (a lost answer): the first one is already running
+            log(f"{name}: already running, ignoring the repeat")
+            return
+    d = f"{JOBS}/{hid}"
+    try:
+        tpl = template()
+        os.makedirs(JOBS, exist_ok=True)
+        shutil.rmtree(d, ignore_errors=True)
+        subprocess.run(["cp", "-al", tpl, d], check=True)
+        with open(f"{d}/.env", "w") as f:
+            f.write(f"RUNNER_SLOT={slot}\nRUNNER_TOOL_CACHE=/opt/hostedtoolcache\nAGENT_TOOLSDIRECTORY=/opt/hostedtoolcache\n")
+        with open(f"{d}/.path", "w") as f:
+            f.write(PATH_LINE)
+        subprocess.run(["chown", "-R", "runner:runner", d], check=True)
+        # The config goes in on stdin of a tiny shell, not on the command line, so `ps` doesn't show it.
+        proc = subprocess.Popen(["runuser", "-u", "runner", "--", "bash", "-c", 'read -r c; exec ./run.sh --jitconfig "$c"'],
+                                cwd=d, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        proc.stdin.write((jit + "\n").encode())
+        proc.stdin.close()
+    except Exception as e:  # noqa: BLE001 - anything that stops it starting is reported to the site
+        log(f"{name}: could not start: {e}")
+        shutil.rmtree(d, ignore_errors=True)
+        report(hid, "failed", f"could not start: {e}"[:200])
+        return
+    with lock:
+        running[hid] = {"proc": proc, "dir": d, "name": name}
+    log(f"{name} started (slot {slot})")
+    threading.Thread(target=watch, args=(hid, proc, d, name), daemon=True).start()
+
+
+def watch(hid, proc, d, name):
+    t0, got_job, outcome = time.time(), False, "done"
+    while proc.poll() is None:
+        if not got_job and glob.glob(f"{d}/_diag/Worker_*.log"):
+            got_job = True
+            report(hid, "running")
+        age = time.time() - t0
+        if (not got_job and age > IDLE_KILL) or age > MAX_JOB:
+            outcome = "idle" if not got_job else "failed"
+            log(f"{name}: {'no job came' if not got_job else 'ran too long'}, stopping it")
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait(30)
+            except (OSError, subprocess.TimeoutExpired):
+                os.killpg(proc.pid, signal.SIGKILL)
+            break
+        time.sleep(3)
+    rc = proc.wait()
+    if outcome == "done" and not got_job:
+        outcome = "failed" if rc else "idle"
+    result = {"done": "finished", "idle": "no job came (another runner took it)",
+              "failed": f"stopped after {MAX_JOB // 3600} h" if got_job else f"runner exited with code {rc}"}[outcome]
+    log(f"{name} ended: {result}")
+    report(hid, outcome, result)
+    with lock:
+        running.pop(hid, None)
+    subprocess.run(["rm", "-rf", "--one-file-system", d])
+
+
+# ------------------------------------------------------------ main loop
+def procs_in(d):
+    """Pids of processes whose working folder or binary is inside `d`."""
+    pids = []
+    for p in glob.glob("/proc/[0-9]*"):
+        for link in ("cwd", "exe"):
+            try:
+                t = os.readlink(f"{p}/{link}")
+            except OSError:
+                continue
+            if t == d or t.startswith(d + "/"):
+                pids.append(int(p.rsplit("/", 1)[1]))
+                break
+    return pids
+
+
+def clear_leftovers():
+    """One-shot runners from before a restart (the unit keeps them alive with KillMode=process): nothing watches them
+    any more, so stop them, tell the site (it frees their places) and remove their folders."""
+    for d in glob.glob(f"{JOBS}/h*"):
+        hid = os.path.basename(d)
+        if not re.fullmatch(r"h[a-f0-9]{12}", hid):
+            continue
+        pids = procs_in(d)
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        if pids:
+            log(f"{hid}: stopped a runner left from before the restart")
+        report(hid, "idle", "stopped: the runner machine's broker restarted")
+        subprocess.run(["rm", "-rf", "--one-file-system", d])
+
+
+def main():
+    clear_leftovers()
+    log(f"gh-runner-broker {VERSION} talking to {SITE}")
+    parked = None
+    while True:
+        try:
+            ans = post("/api/agent/ci/claim", {"wait": 25, "version": VERSION, "fallback": state["fallback"],
+                                               "parked": parked, "running": len(running), **machine()}, 40)
+            state["last_ok"] = time.time()
+            if state["fallback"]:
+                log("the site is back: scheduling again")
+                state["fallback"] = False
+            helpers = ans.get("helpers") if isinstance(ans, dict) else None
+            for h in helpers if isinstance(helpers, list) else []:
+                if isinstance(h, dict):
+                    start(h)
+            if isinstance(ans, dict) and ans.get("schedule"):
+                parked = park_idle()
+        except urllib.error.HTTPError as e:
+            log(f"site answered HTTP {e.code}" + (" (wrong CI_BROKER_TOKEN?)" if e.code == 401 else ""))
+            time.sleep(15)
+        except (OSError, ValueError) as e:
+            log(f"site not reachable: {e}")
+            time.sleep(10)
+        if not state["fallback"] and time.time() - state["last_ok"] > FALLBACK_AFTER:
+            state["fallback"] = True
+            unpark_all()
+            parked = 0
+
+
+if __name__ == "__main__":
+    main()

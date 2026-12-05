@@ -198,3 +198,16 @@ test('clients that were never authorized are dropped after a day', () => {
   s.cleanup();
   assert.equal(s.client(c.client_id), null);
 });
+
+test('a full client table makes room by dropping the oldest client without a grant', () => {
+  const dir = tmpDir();
+  let t = 1000;
+  const s = new OAuthStore(dir, { now: () => t });
+  const first = s.register({ redirect_uris: [CB], client_name: 'first' });
+  for (let i = 0; i < 199; i++) { t += 1; s.register({ redirect_uris: [CB], client_name: `flood ${i}` }); }
+  t += 1;
+  const next = s.register({ redirect_uris: [CB], client_name: 'real Claude' });   // used to answer 429
+  assert.ok(next.client_id);
+  assert.equal(Object.keys(s.data.clients).length, 200);
+  assert.equal(s.data.clients[first.client_id], undefined, 'the oldest unused one went');
+});
