@@ -197,7 +197,10 @@ def start(h):
             f.write(PATH_LINE)
         subprocess.run(["chown", "-R", "runner:runner", d], check=True)
         # The config goes in on stdin of a tiny shell, not on the command line, so `ps` doesn't show it.
-        proc = subprocess.Popen(["runuser", "-u", "runner", "--", "bash", "-c", 'read -r c; exec ./run.sh --jitconfig "$c"'],
+        # Only the service wrapper (bin/runsvc.sh) reads .path; run.sh doesn't, so export it here, or
+        # jobs miss ~/.local/bin (pipx, uv tools) that the long-lived runners have.
+        proc = subprocess.Popen(["runuser", "-u", "runner", "--", "bash", "-c",
+                                 'read -r c; PATH=$(cat .path); export PATH; exec ./run.sh --jitconfig "$c"'],
                                 cwd=d, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 start_new_session=True)
         proc.stdin.write((jit + "\n").encode())
