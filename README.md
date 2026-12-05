@@ -18,7 +18,11 @@ Claude can read everything the dashboard shows through a read-only connector at 
 
 How it works: an agent on each Proxmox host (connector1 on GOD, connector2 on HELP) reports to this app every
 5 minutes. It pings and port-checks the internal services and core servers every 20 seconds (as often as the public
-sites are checked), and looks for new services, tunnel hostnames and WebManager sites every 1–2 hours. These are plain
+sites are checked), and looks for new services, tunnel hostnames and WebManager sites every 1–2 hours (and right away
+when a guest starts or stops). What disappears is cleaned up on its own: a service that is no longer found shows as
+stale for 2 days and then goes, and a tunnel hostname no agent has reported for a day loses its monitor (never more than
+half of them at once, and not while an agent has gone quiet). Auto-added monitors follow their WebManager site's name.
+CPU use comes from Proxmox's `/cluster/resources`. These are plain
 scripts: Claude only runs when you ask it something in a chat. Each night it snapshots, risk-checks (built-in rules), updates, and health-checks every container, and rolls back if
 something broke. Only one host updates at a time, and each half of an HA pair is updated only while the other half is
 healthy, so a site with a replica never goes fully down for updates. Security updates always go in. Risky updates and anything touching the host wait for **Approve**.
