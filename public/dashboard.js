@@ -856,7 +856,7 @@ const Dash = (() => {
   const ciShort = s => (s == null ? '—' : duration(s).split(' ').slice(0, 2).join(' '));
   const ciLink = (url, label) => (typeof url === 'string' && url.startsWith('https://github.com/') ? `<a href="${esc(url)}" target="_blank" rel="noopener">${label}</a>` : label);
   const ciRepo = r => esc(String(r || '').split('/')[1] || r || '');
-  const ciKind = k => (k === 'homelab' ? '<span class="vm-tag ci-kind">homelab</span>' : '<span class="vm-tag ci-kind gh">GitHub-hosted</span>');
+  const ciKind = k => (k === 'none' ? '<span class="muted">—</span>' : k === 'homelab' ? '<span class="vm-tag ci-kind">homelab</span>' : '<span class="vm-tag ci-kind gh">GitHub-hosted</span>');
   const ciRef = j => (j.pr ? ciLink(`https://github.com/${j.repo}/pull/${j.pr}`, `PR #${esc(j.pr)}`) : esc(j.branch || '—'));
   const ciJob = j => `${ciLink(j.url, `<b>${esc(j.name)}</b>`)}${j.workflow ? ` <span class="muted">· ${esc(j.workflow)}</span>` : ''}`;
   const CI_FAILED = ['failure', 'timed_out', 'startup_failure'];
@@ -972,7 +972,7 @@ const Dash = (() => {
       ${tbl('ct-ci', '<th>Repository</th><th>Job</th><th>Branch / PR</th><th>Waiting for</th><th>Waiting</th>', queueRows, 5, 'No jobs waiting.')}
       <div class="section-head"><h3>Recent jobs <span class="muted">· last ${(ci.recent || []).length}</span></h3></div>
       ${tbl('ct-ci', '<th>Result</th><th>Repository</th><th>Job</th><th>Branch / PR</th><th>Duration</th><th>Queue wait</th><th>Runner</th><th>Finished</th>', recentRows, 8, 'No finished jobs seen yet.')}
-      <div class="section-head"><h3>Last ${s.days || 14} days <span class="muted">· ${ci.historySince ? `since this server started counting, ${esc(fmtDay(ci.historySince))}` : 'nothing counted yet'} · days in UTC · pass rate = passed / (passed + failed)</span></h3></div>
+      <div class="section-head"><h3>Last ${s.days || 14} days <span class="muted">· ${ci.historySince ? `since this server started counting, ${esc(fmtDay(ci.historySince))}` : 'nothing counted yet'} · days in ${esc(s.timeZone || 'UTC')} · pass rate = passed / (passed + failed)</span></h3></div>
       ${tbl('ct-ci', `<th>Repository</th>${CI_STATS_HEAD}`, ciStatsRows(s.byRepo || [], r => ciRepo(r.repo)), 9, 'No finished jobs in this period.')}
       ${tbl('ct-ci', `<th>Day</th>${CI_STATS_HEAD}`, ciStatsRows(days, r => esc(r.day)), 9, '')}`;
   }
