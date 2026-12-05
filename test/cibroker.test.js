@@ -1,0 +1,164 @@
+'use strict';
+// The Local CI scheduler: oldest job first across repositories, a fixed number at a time, "Run now" past the limit,
+// the broker's claim/report protocol, cleanup, and that no token or runner config ever leaks into a view.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fx = require('./fixtures');
+const { CIBroker } = require('../lib/cibroker');
+
+const ADMIN = 'github_pat_admin_secret';
+const BROKER = 'broker-secret';
+
+function fakeCi(queue, runners = []) {
+  const ci = { enabled: true, polls: 0, q: queue, r: runners, polledAt: 1000 };
+  ci.view = () => ({ queue: ci.q, runners: ci.r, polledAt: ci.polledAt });
+  ci.pollSoon = async () => { ci.polls++; };
+  return ci;
+}
+
+function fakeGitHub() {
+  const calls = [];
+  let n = 0;
+  const fetch = async (url, opts) => {
+    calls.push({ url, method: opts.method, auth: opts.headers.Authorization, body: opts.body ? JSON.parse(opts.body) : null });
+    if (opts.method === 'DELETE') return { ok: true, status: 204, json: async () => { throw new Error('empty'); } };
+    n++;
+    return { ok: true, status: 201, json: async () => ({ runner: { id: 500 + n }, encoded_jit_config: `JITCONFIG-${n}` }) };
+  };
+  return { fetch, calls };
+}
+
+const job = (id, repo, createdAt, extra = {}) => ({ id, repo: `o/${repo}`, name: `job ${id}`, kind: 'homelab', status: 'queued', createdAt, labels: ['self-hosted', 'homelab'], ...extra });
+
+function make(queue, opts = {}) {
+  const ci = fakeCi(queue, opts.runners);
+  const gh = fakeGitHub();
+  let now = opts.now || 100000;
+  const b = new CIBroker(fx.tmpDir('hs-cib-'), { ci, adminToken: ADMIN, brokerToken: BROKER, maxConcurrent: opts.max ?? 2, fetch: gh.fetch, clock: () => now });
+  return { b, ci, gh, tick: ms => { now += ms; } };
+}
+
+test('off without both tokens, and says why', () => {
+  const ci = fakeCi([]);
+  assert.equal(new CIBroker(fx.tmpDir(), { ci, adminToken: ADMIN }).enabled, false);
+  assert.match(new CIBroker(fx.tmpDir(), { ci, brokerToken: BROKER }).why(), /GITHUB_CI_ADMIN_TOKEN/);
+});
+
+test('oldest job first across repositories, at most max at a time; other kinds and labels are left alone', async () => {
+  const { b, gh } = make([
+    job(3, 'B', 300), job(1, 'A', 100), job(2, 'A', 200),
+    job(4, 'C', 50, { kind: 'github' }), job(5, 'D', 60, { labels: ['self-hosted', 'gpu'] }),
+  ]);
+  await b.tick();
+  const made = gh.calls.filter(c => c.method === 'POST');
+  assert.deepEqual(made.map(c => c.url.match(/repos\/(o\/\w)/)[1]), ['o/A', 'o/A'], 'two oldest are both A; limit 2');
+  assert.ok(made.every(c => c.auth === `Bearer ${ADMIN}` && c.body.labels.includes('homelab') && c.body.runner_group_id === 1));
+  // Nothing more while two are starting: the same queue (stale poll) must not start the same jobs again.
+  await b.tick();
+  assert.equal(gh.calls.filter(c => c.method === 'POST').length, 2);
+});
+
+test('a job that started after the last poll still counts against its repository; before it, it does not', async () => {
+  const { b, ci, gh, tick } = make([job(1, 'A', 100), job(2, 'A', 200)], { max: 5 });
+  await b.tick();
+  assert.equal(gh.calls.length, 2);
+  const [h1] = b.active();
+  await b.claim({}, 0);
+  b.report({ id: h1.id, state: 'running' });   // busyAt = now (> polledAt): job 1 may still be in the stale queue
+  await b.tick();
+  assert.equal(gh.calls.length, 2);
+  tick(1000); ci.polledAt = 10 ** 9; ci.q = [job(2, 'A', 200)];  // fresh poll: job 1 gone, job 2 still covered
+  await b.tick();
+  assert.equal(gh.calls.length, 2);
+});
+
+test('Run now goes past the limit, once per waiting job of a repository', async () => {
+  const { b, gh } = make([job(1, 'A', 100), job(2, 'B', 200), job(3, 'B', 300)], { max: 1 });
+  await b.tick();
+  assert.equal(gh.calls.length, 1);
+  const h = await b.promote(3, 'owner@example.com');
+  assert.equal(h.repo, 'o/B');
+  assert.equal(h.reason, 'manual');
+  await b.promote(2, 'owner@example.com');                         // B has two waiting jobs: a second is fine
+  await assert.rejects(b.promote(2, 'x'), /already starting/);      // a third is not
+  await assert.rejects(b.promote(99, 'x'), /not waiting/);
+});
+
+test('claim hands each config out once; a closed long-poll gives it back; reports end runners', async () => {
+  const { b, ci } = make([job(1, 'A', 100)]);
+  await b.tick();
+  const first = await b.claim({ version: '1.0.0' }, 0);
+  assert.equal(first.helpers.length, 1);
+  assert.equal(first.helpers[0].jit, 'JITCONFIG-1');
+  assert.equal(first.schedule, true);
+  assert.equal((await b.claim({}, 0)).helpers.length, 0, 'handed out once');
+  b.unclaim(first.helpers);
+  assert.equal((await b.claim({}, 0)).helpers[0].jit, 'JITCONFIG-1', 'given back after a closed long-poll');
+  const id = first.helpers[0].id;
+  b.report({ id, state: 'running' });
+  assert.equal(b.active()[0].state, 'running');
+  b.report({ id, state: 'done', result: 'finished' });
+  assert.equal(b.active().length, 0);
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(ci.polls, 1, 'a finished job asks for a fresh queue');
+});
+
+test('a long-poll waits for work and wakes when a runner is queued', async () => {
+  const { b } = make([job(1, 'A', 100)]);
+  const waiting = b.claim({}, 5000);
+  await b.tick();
+  const got = await waiting;
+  assert.equal(got.helpers.length, 1);
+});
+
+test('unclaimed and idle runners are cleaned up and their registrations deleted', async () => {
+  const { b, gh, ci, tick } = make([job(1, 'A', 100), job(2, 'B', 200)]);
+  await b.tick();
+  await b.claim({}, 0);           // both claimed
+  ci.q = [];
+  tick(16 * 60e3);                // claimed 16 min ago, never busy
+  await b.tick();
+  const del = gh.calls.filter(c => c.method === 'DELETE');
+  assert.equal(del.length, 2);
+  assert.match(del[0].url, /\/repos\/o\/A\/actions\/runners\/501$/);
+  assert.equal(b.active().length, 0);
+});
+
+test('no token or runner config in the view or the saved file', async () => {
+  const { b } = make([job(1, 'A', 100)]);
+  await b.tick();
+  const text = JSON.stringify(b.view()) + require('fs').readFileSync(b.file, 'utf8');
+  for (const secret of [ADMIN, BROKER, 'JITCONFIG']) assert.ok(!text.includes(secret), secret);
+});
+
+test('broker token check is exact', () => {
+  const { b } = make([]);
+  assert.equal(b.brokerFrom({ headers: { authorization: `Bearer ${BROKER}` } }), true);
+  assert.equal(b.brokerFrom({ headers: { authorization: 'Bearer nope' } }), false);
+  assert.equal(b.brokerFrom({ headers: {} }), false);
+});
+
+test('the queue waits while the runner machine is loaded or short of memory + swap; Run now does not', async () => {
+  const { b, gh } = make([job(1, 'A', 100), job(2, 'B', 200), job(3, 'C', 300)], { max: 16 });
+  await b.claim({ load1: 13, cores: 8, memFreeMb: 4000 }, 0);       // load over 12
+  await b.tick();
+  assert.equal(gh.calls.length, 0);
+  assert.match(b.view().held, /load 13/);
+  await b.promote(1, 'owner@example.com');                          // Run now ignores load
+  assert.equal(gh.calls.length, 1);
+  await b.claim({ load1: 2, cores: 8, memFreeMb: 900, swapFreeMb: 100 }, 0);    // memory + swap short
+  await b.tick();
+  assert.equal(gh.calls.length, 1);
+  assert.match(b.view().held, /memory \+ swap/);
+  await b.claim({ load1: 2, cores: 8, memFreeMb: 900, swapFreeMb: 4000 }, 0);   // little RAM but plenty of swap
+  await b.tick();
+  assert.equal(gh.calls.length, 3);
+});
+
+test('runners that are starting count toward the load until it shows them', async () => {
+  const { b, gh } = make([job(1, 'A', 100), job(2, 'B', 200), job(3, 'C', 300), job(4, 'D', 400)], { max: 16 });
+  await b.claim({ load1: 10.5, cores: 8, memFreeMb: 4000 }, 0);     // 10.5, 11.5 start; 12.5 would not
+  await b.tick();
+  assert.equal(gh.calls.length, 2);
+});

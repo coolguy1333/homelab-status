@@ -28,6 +28,7 @@ const { OAuthStore, DEFAULT_REDIRECTS } = require('./lib/oauth');
 const { Connector } = require('./lib/connector');
 const { createTools } = require('./lib/mcp');
 const { WebManagerFeed, monitorMatches } = require('./lib/webmanager');
+const { CIBroker } = require('./lib/cibroker');
 const { LocalCI } = require('./lib/ci');
 
 const truthy = v => /^(1|true|yes|on)$/i.test(String(v || '').trim());
@@ -147,6 +148,19 @@ const ci = new LocalCI(DATA_DIR, {
   timeZone: process.env.GITHUB_CI_TIMEZONE || process.env.TZ,
   startDelayMs: process.env.GITHUB_CI_START_DELAY_MS ? Number(process.env.GITHUB_CI_START_DELAY_MS) : undefined,
 });
+// Local CI scheduler: one queue, oldest job first, up to CI_MAX_CONCURRENT at a time while the runner machine's load and
+// memory allow (CI_MAX_LOAD, CI_MIN_FREE_MB), and "Run now"
+// (GITHUB_CI_ADMIN_TOKEN + CI_BROKER_TOKEN; unset = off. See lib/cibroker.js).
+const ciBroker = new CIBroker(DATA_DIR, {
+  ci,
+  adminToken: process.env.GITHUB_CI_ADMIN_TOKEN,
+  brokerToken: process.env.CI_BROKER_TOKEN,
+  maxConcurrent: process.env.CI_MAX_CONCURRENT,
+  maxLoad: process.env.CI_MAX_LOAD,
+  minFreeMb: process.env.CI_MIN_FREE_MB,
+  apiUrl: process.env.GITHUB_API_URL,
+});
+ci.onPoll = () => ciBroker.tick();
 if (!webmanager.enabled && (process.env.WEBMANAGER_STATUS_URLS || process.env.WEBMANAGER_STATUS_TOKEN)) {
   console.warn('[webmanager] Set both WEBMANAGER_STATUS_URLS and WEBMANAGER_STATUS_TOKEN to show WebManager\'s status feed (one of them is missing, so it stays off).');
 }
@@ -156,7 +170,7 @@ if (MCP_ENABLED && PUBLIC_URL) {
   oauth = new OAuthStore(DATA_DIR, { redirectAllowlist: MCP_REDIRECT_ALLOWLIST, isAllowed: email => auth.isAllowedGrant(email) });
   connector = new Connector({
     publicUrl: PUBLIC_URL, auth, oauth, version: VERSION,
-    tools: createTools({ store, infra, webmanager, ci, version: VERSION, umHaUrl: UM_HA_URL }),
+    tools: createTools({ store, infra, webmanager, ci, ciBroker, version: VERSION, umHaUrl: UM_HA_URL }),
     clientIp: req => clientIp(req), isSecure: req => isSecure(req),
   });
 }
@@ -917,7 +931,27 @@ async function handleApi(req, res, url) {
   // Local CI (GitHub Actions): signed-in only, like /api/infra. The token never leaves the server.
   if (p === '/api/ci' && method === 'GET') {
     if (needAuth()) return;
-    return send(res, 200, { ...ci.view(), serverTime: Date.now() });
+    return send(res, 200, { ...ci.view(), extra: ciBroker.view(), serverTime: Date.now() });
+  }
+  // "Run now" on a queued job: a one-shot runner for its repository straight away, past CI_MAX_CONCURRENT
+  // (control only: it starts work on the runner machine, like approving work for the agents).
+  if (p === '/api/ci/promote' && method === 'POST') {
+    if (needControl() || needJson()) return;
+    const body = await readBody(req, 4096);
+    const helper = await ciBroker.promote(body.job, user.email || user.name || 'admin');
+    return send(res, 201, { ok: true, helper });
+  }
+  // The runner machine's broker (CI_BROKER_TOKEN): picks up runner configs and reports how they went.
+  if ((p === '/api/agent/ci/claim' || p === '/api/agent/ci/report') && method === 'POST') {
+    if (!ciBroker.brokerFrom(req)) return send(res, 401, { error: 'Invalid or missing broker token' });
+    if (needJson()) return;
+    const body = await readBody(req, 16 * 1024);
+    if (p.endsWith('/report')) return send(res, 200, ciBroker.report(body));
+    let closed = false;
+    res.on('close', () => { closed = true; });
+    const out = await ciBroker.claim(body, Math.max(0, Math.min(25, Number(body.wait) || 0)) * 1000);
+    if (closed) { ciBroker.unclaim(out.helpers); return; }
+    return send(res, 200, out);
   }
 
   // ---- the status servers themselves (um-ha pair): see both, update either, from this one
@@ -1070,6 +1104,7 @@ function shutdown(signal) {
   infra.stop();
   webmanager.stop();
   ci.stop();
+  ciBroker.wake();
   if (oauth) { oauth.stop(); oauth.save(); }
   store.saveHistory(true);
   selfTracker.shutdown();

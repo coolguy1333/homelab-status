@@ -911,10 +911,12 @@ const Dash = (() => {
   const CI_STATS_HEAD = '<th>Jobs</th><th>Job-minutes</th><th>Passed</th><th>Failed</th><th>Pass rate</th><th>Avg queue wait</th><th>Homelab min</th><th>GitHub-hosted min</th>';
   function viewCi() {
     const ci = st.ci;
-    const head = pageHead('Local CI', 'Read only. GitHub Actions on the self-hosted runners (and the jobs that still run on GitHub-hosted runners), checked by this server every minute through the GitHub API. Stats count the jobs this server has seen finish.');
+    const head = pageHead('Local CI', 'GitHub Actions on the self-hosted runners (and the jobs that still run on GitHub-hosted runners), checked by this server every minute through the GitHub API. Stats count the jobs this server has seen finish.');
     if (!ci) return `${head}<div class="card empty loading"><span class="spin"></span><p class="muted">Loading…</p></div>`;
     if (!ci.enabled) return `${head}${empty('Not set up: set GITHUB_CI_TOKEN on this server to a fine-grained GitHub token with read-only Actions, Administration and Metadata access to all repositories (see docs/CONFIGURATION.md).')}`;
     const runners = ci.runners || [];
+    const ex = ci.extra || { enabled: false, helpers: [] };
+    const brokerUp = ex.enabled && ex.broker && ex.broker.online && !ex.broker.fallback;
     const online = runners.filter(r => r.status === 'online');
     const busy = runners.filter(r => r.busy);
     const queue = ci.queue || [];
@@ -923,7 +925,8 @@ const Dash = (() => {
     const share = t.homelabMinutes + t.githubMinutes ? Math.round((t.homelabMinutes / (t.homelabMinutes + t.githubMinutes)) * 100) : null;
     const longest = queue.length ? Math.max(...queue.map(q => q.waitSec || 0)) : 0;
     const kpis = `<div class="kpis">
-      ${kpi('Runners online', `${online.length}<span class="kpi-of">/${runners.length}</span>`, `${runners.length - online.length} offline`, online.length < runners.length ? 'bad' : '')}
+      ${ex.enabled ? kpi('Running', `${ex.running}<span class="kpi-of">/${ex.max}</span>`, `${ex.starting ? `${ex.starting} starting · ` : ''}scheduler ${brokerUp ? 'on' : 'waiting for the runner machine'}`, brokerUp ? '' : 'warn')
+        : kpi('Runners online', `${online.length}<span class="kpi-of">/${runners.length}</span>`, `${runners.length - online.length} offline`, online.length < runners.length ? 'bad' : '')}
       ${kpi('Busy', busy.length, `${online.length - busy.filter(r => r.status === 'online').length} idle`)}
       ${kpi('Queued', queue.length, queue.length ? `longest ${esc(ciShort(longest))}` : 'nothing waiting', queue.length && longest > 600 ? 'warn' : '')}
       ${kpi(`Jobs (${s.days || 14} d)`, t.jobs || 0, `${(t.minutes || 0).toFixed(0)} job-minutes`)}
@@ -933,7 +936,8 @@ const Dash = (() => {
     </div>`;
     const runnerRows = runners.map(r => {
       const j = r.job;
-      const state = r.status !== 'online' ? '<span class="pct-bad">offline</span>' : r.busy ? '<span class="pct-warn">busy</span>' : '<span class="pct-good">idle</span>';
+      const state = r.status !== 'online' ? (brokerUp ? '<span class="muted" title="Idle always-on runners are parked while the scheduler runs jobs">parked</span>' : '<span class="pct-bad">offline</span>')
+        : r.busy ? '<span class="pct-warn">busy</span>' : '<span class="pct-good">idle</span>';
       return `<tr>
         <td>${dot(r.status === 'online' ? 'up' : 'down')}</td>
         <td><b>${esc(r.name)}</b><span class="sub-host muted">${ciRepo(r.repo)}</span></td>
@@ -945,8 +949,30 @@ const Dash = (() => {
       </tr>`;
     }).join('');
     const gh = (ci.github || []).map(j => `<tr><td>${ciRepo(j.repo)}</td><td class="wrap">${ciJob(j)}</td><td>${ciRef(j)}</td><td>${esc(j.runner || '—')}</td><td class="num">${j.startedAt ? esc(ciShort((Date.now() - j.startedAt) / 1000)) : ''}</td></tr>`).join('');
-    const queueRows = queue.map(j => `<tr><td>${ciRepo(j.repo)}</td><td class="wrap">${ciJob(j)}</td><td>${ciRef(j)}</td><td>${ciKind(j.kind)}${j.status !== 'queued' ? ` <span class="muted">${esc(j.status)}</span>` : ''}</td>
-      <td class="num"><span class="${j.waitSec > 600 ? 'pct-warn' : ''}">${esc(ciShort(j.createdAt ? (Date.now() - j.createdAt) / 1000 : j.waitSec))}</span></td></tr>`).join('');
+    // The scheduler (lib/cibroker.js): one queue, oldest first, a fixed number of jobs at a time; "Run now" per job.
+    const exActive = (ex.helpers || []).filter(h => ['pending', 'claimed', 'running'].includes(h.state));
+    const canRun = ex.enabled && state.data && state.data.canControl;
+    const startingFor = repo => exActive.filter(h => h.repo === repo).length;
+    const seenRepo = {};
+    const queueRows = queue.map(j => {
+      seenRepo[j.repo] = (seenRepo[j.repo] || 0) + 1;
+      const covered = j.kind === 'homelab' && seenRepo[j.repo] <= startingFor(j.repo);
+      const btn = j.kind !== 'homelab' ? '' : covered ? '<span class="muted">starting…</span>'
+        : canRun ? `<button class="btn small primary" data-ci-run="${esc(j.id)}" data-name="${esc(j.name)}" title="Start a runner for ${esc(j.repo.split('/')[1])} now, ahead of the queue and past the limit">▶ Run now</button>` : '';
+      return `<tr><td>${ciRepo(j.repo)}</td><td class="wrap">${ciJob(j)}</td><td>${ciRef(j)}</td><td>${ciKind(j.kind)}${j.status !== 'queued' ? ` <span class="muted">${esc(j.status)}</span>` : ''}</td>
+      <td class="num"><span class="${j.waitSec > 600 ? 'pct-warn' : ''}">${esc(ciShort(j.createdAt ? (Date.now() - j.createdAt) / 1000 : j.waitSec))}</span></td><td class="row-actions">${btn}</td></tr>`;
+    }).join('');
+    const exState = h => h.state === 'running' ? '<span class="pct-warn">running</span>' : h.state === 'pending' ? '<span class="muted">waiting for the runner machine</span>'
+      : h.state === 'claimed' ? '<span class="muted">starting</span>' : h.state === 'failed' ? '<span class="pct-bad">failed</span>' : '<span class="pct-good">done</span>';
+    const exRows = (ex.helpers || []).slice(0, 15).map(h => `<tr><td>${exState(h)}</td><td><b>${esc(h.name)}</b></td><td>${ciRepo(h.repo)}</td>
+      <td class="wrap">${h.ran ? (h.ran.url ? `<a href="${esc(h.ran.url)}" target="_blank" rel="noopener noreferrer">${esc(h.ran.name)}</a>` : esc(h.ran.name)) : h.job ? `<span class="muted">for</span> ${esc(h.job.name)}` : ''}</td>
+      <td>${h.reason === 'manual' ? `Run now${h.by ? ` <span class="muted">· ${esc(h.by)}</span>` : ''}` : 'queue'}</td>
+      <td class="wrap muted">${esc(h.result || '')}</td><td><span title="${esc(fmtDate(h.createdAt))}">${esc(ago(h.createdAt))}</span></td></tr>`).join('');
+    const exNote = !ex.enabled ? `Scheduler off (each repository's runner takes its own jobs): ${esc(ex.reason || '')}.`
+      : `One queue for every repository: jobs start oldest first, each on a fresh one-shot runner, up to ${ex.max} at a time while the runner machine's load stays under ${ex.maxLoad} and ${ex.minFreeMb} MB of memory + swap are free${ex.machine ? ` (now: load ${ex.machine.load1 != null ? ex.machine.load1.toFixed(1) : '?'}${ex.machine.cores ? ` on ${ex.machine.cores} cores` : ''}, ${ex.machine.memFreeMb != null ? `${(ex.machine.memFreeMb / 1024).toFixed(1)} GB memory` : '?'}${ex.machine.swapFreeMb != null ? ` + ${(ex.machine.swapFreeMb / 1024).toFixed(1)} GB swap` : ''} free)` : ''}${ex.held ? ` · <span class="pct-warn">holding: ${esc(ex.held)}</span>` : ''}; <b>Run now</b> starts a job straight away, past the limits. `
+        + `Inside one repository GitHub picks which of its queued jobs a new runner gets (normally the oldest). Runner machine: ${!ex.broker ? '<span class="pct-bad">never connected</span>'
+          : !ex.broker.online ? `<span class="pct-bad">not connected since ${esc(ago(ex.broker.seenAt))}</span> (after 5 min it lets every repository's runner take jobs again)`
+          : ex.broker.fallback ? '<span class="pct-warn">reconnected, still on fallback</span>' : `<span class="pct-good">connected</span>${ex.broker.version ? ` (broker ${esc(ex.broker.version)})` : ''}`}.`;
     const recentRows = (ci.recent || []).map(j => `<tr>
       <td>${ciConclusion(j.conclusion)}</td>
       <td>${ciRepo(j.repo)}</td>
@@ -968,8 +994,11 @@ const Dash = (() => {
       ${tbl('ct-ci', '<th></th><th>Runner</th><th>Repository</th><th>State</th><th>Running now</th><th>Branch / PR</th><th>Elapsed</th>', runnerRows, 7, 'No self-hosted runners found.')}
       ${gh ? `<div class="section-head"><h3>Running on GitHub-hosted runners <span class="muted">· ${(ci.github || []).length}</span></h3></div>
       ${tbl('ct-ci', '<th>Repository</th><th>Job</th><th>Branch / PR</th><th>Runner</th><th>Elapsed</th>', gh, 5, '')}` : ''}
-      <div class="section-head"><h3>Queue <span class="muted">· ${queue.length}</span></h3></div>
-      ${tbl('ct-ci', '<th>Repository</th><th>Job</th><th>Branch / PR</th><th>Waiting for</th><th>Waiting</th>', queueRows, 5, 'No jobs waiting.')}
+      <div class="section-head"><h3>Queue <span class="muted">· ${queue.length} · oldest first</span></h3></div>
+      <p class="muted small-note">${exNote}</p>
+      ${tbl('ct-ci', '<th>Repository</th><th>Job</th><th>Branch / PR</th><th>Waiting for</th><th>Waiting</th><th></th>', queueRows, 6, 'No jobs waiting.')}
+      ${exRows ? `<div class="section-head"><h3>Scheduled runners <span class="muted">· ${exActive.length} active</span></h3></div>
+      ${tbl('ct-ci', '<th>State</th><th>Runner</th><th>Repository</th><th>Job</th><th>Why</th><th>Result</th><th>Started</th>', exRows, 7, '')}` : ''}
       <div class="section-head"><h3>Recent jobs <span class="muted">· last ${(ci.recent || []).length}</span></h3></div>
       ${tbl('ct-ci', '<th>Result</th><th>Repository</th><th>Job</th><th>Branch / PR</th><th>Duration</th><th>Queue wait</th><th>Runner</th><th>Finished</th>', recentRows, 8, 'No finished jobs seen yet.')}
       <div class="section-head"><h3>Last ${s.days || 14} days <span class="muted">· ${ci.historySince ? `since this server started counting, ${esc(fmtDay(ci.historySince))}` : 'nothing counted yet'} · days in ${esc(s.timeZone || 'UTC')} · pass rate = passed / (passed + failed)</span></h3></div>
@@ -2151,6 +2180,18 @@ const Dash = (() => {
         toast(msgs[0] || 'Done');
         setTimeout(async () => { await loadServers(); rerender(); }, 1500);
       } catch (err) { toast(err.message, true); sa.disabled = false; }
+      return;
+    }
+
+    // ---- Local CI: Run now (an extra one-shot runner for the job's repository)
+    const ciRun = e.target.closest('[data-ci-run]');
+    if (ciRun) {
+      ciRun.disabled = true;
+      try {
+        await api('api/ci/promote', { method: 'POST', body: { job: Number(ciRun.dataset.ciRun) } });
+        toast('Starting an extra runner — the job should start within a few seconds.');
+        st.ci = await api('api/ci'); rerender();
+      } catch (err) { toast(err.message, true); ciRun.disabled = false; }
       return;
     }
 
