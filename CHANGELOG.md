@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.27.0](https://github.com/coolguy1333/homelab-status/compare/v2.26.0...v2.27.0) (2026-12-05)
+
+
+### Features
+
+* auto-discovered monitors and services clean up after themselves ([22ad0c3](https://github.com/coolguy1333/homelab-status/commit/22ad0c3d8017e2618334f8ebd4bf6ef82280fc71))
+
+
+### Bug Fixes
+
+* **agent:** real CPU use for hosts, containers and VMs ([ca9a3aa](https://github.com/coolguy1333/homelab-status/commit/ca9a3aacf647ae1d9cf87e0992a6a8846664d46c))
+* **deps:** update cross-spawn to 7.1.2 ([2df8f28](https://github.com/coolguy1333/homelab-status/commit/2df8f2824d3e80f7e3c7ceaa563a1fc3cae4c025))
+* real CPU use, discovery cleanup, security audit fixes ([795c72f](https://github.com/coolguy1333/homelab-status/commit/795c72f7db36ff5a5fc643ec7b9b76a09271438d))
+
 ## [2.26.0](https://github.com/coolguy1333/homelab-status/compare/v2.25.0...v2.26.0) (2026-12-05)
 
 
