@@ -1,0 +1,15 @@
+[Unit]
+Description=Local CI broker: runs queued GitHub Actions jobs in the order homelab-status gives them
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/sbin/gh-runner-broker
+Restart=always
+RestartSec=10
+# Stopping the broker leaves running jobs alone (their runners finish on their own); the always-on runners
+# keep their current state.
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target
