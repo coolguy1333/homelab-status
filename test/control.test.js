@@ -83,7 +83,7 @@ async function startServer(extraEnv) {
   for (let i = 0; i < 100; i++) {
     try {
       const r = await call('GET', '/api/status', { headers: { 'cf-access-jwt-assertion': jwt('probe@example.com') } });
-      if (r.status === 200) break;
+      if (r.status === 200 && r.body && r.body.authed) break;   // 200 comes before the keys load
     } catch { /* not listening yet */ }
     await new Promise(r => setTimeout(r, 100));
   }
