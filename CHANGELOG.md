@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.26.0](https://github.com/coolguy1333/homelab-status/compare/v2.25.0...v2.26.0) (2026-12-05)
+
+
+### Features
+
+* **agent:** alert on backup plan checks (settings backup, restore test) ([6747936](https://github.com/coolguy1333/homelab-status/commit/67479365a5df54a1e0cfda7547005a33af7dcc76))
+* **agent:** alert on backup plan checks (settings backup, restore test) ([f39d494](https://github.com/coolguy1333/homelab-status/commit/f39d494c581b07726bc2f6dec8aeeb2f4df5c053))
+
 ## [2.25.0](https://github.com/coolguy1333/homelab-status/compare/v2.24.1...v2.25.0) (2026-12-05)
 
 
