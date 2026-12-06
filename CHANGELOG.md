@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.29.1](https://github.com/coolguy1333/homelab-status/compare/v2.29.0...v2.29.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **ci:** let the scheduler run Dependabot jobs on self-hosted runners ([156c6c7](https://github.com/coolguy1333/homelab-status/commit/156c6c77b878b246e65494f3c93b698ac3d1eb7a))
+* **ci:** let the scheduler run Dependabot jobs on self-hosted runners ([d6b0e5b](https://github.com/coolguy1333/homelab-status/commit/d6b0e5bb1bfb87211c4c9048d2c4a5958de71c82))
+
 ## [2.29.0](https://github.com/coolguy1333/homelab-status/compare/v2.28.1...v2.29.0) (2026-12-06)
 
 
