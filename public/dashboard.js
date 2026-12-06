@@ -944,19 +944,36 @@ const Dash = (() => {
       ${kpi('Avg queue wait', esc(ciShort(t.avgQueueSec)), 'created → started')}
       ${kpi('On homelab', share == null ? '—' : `${share}%`, `${(t.homelabMinutes || 0).toFixed(0)} of ${((t.homelabMinutes || 0) + (t.githubMinutes || 0)).toFixed(0)} min`)}
     </div>`;
-    const runnerRows = runners.map(r => {
+    const runnerRow = r => {
       const j = r.job;
-      const state = r.status !== 'online' ? (brokerUp ? '<span class="muted" title="Idle always-on runners are parked while the scheduler runs jobs">parked</span>' : '<span class="pct-bad">offline</span>')
+      const parked = r.status !== 'online' && brokerUp;
+      const state = parked ? '<span class="pct-info" title="Parked: the scheduler stopped this idle always-on runner so jobs go to one-shot runners in queue order. It starts again if the scheduler goes away.">parked</span>'
+        : r.status !== 'online' ? '<span class="pct-bad">offline</span>'
         : r.busy ? '<span class="pct-warn">busy</span>' : '<span class="pct-good">idle</span>';
       return `<tr>
-        <td>${dot(r.status === 'online' ? 'up' : 'down')}</td>
-        <td><b>${esc(r.name)}</b><span class="sub-host muted">${ciRepo(r.repo)}</span></td>
-        <td>${ciRepo(r.repo)}</td>
+        <td>${dot(r.status === 'online' ? 'up' : parked ? 'parked' : 'down')}</td>
+        <td><b>${esc(r.name)}</b> ${/^jit-/.test(r.name) ? '<span class="vm-tag ci-kind" title="Started by the scheduler for one job, removed when it ends">one-shot</span>' : '<span class="vm-tag ci-kind gh" title="Registered once for this repository, kept running">always-on</span>'}</td>
         <td>${state}</td>
         <td class="wrap">${j ? ciJob(j) + ciProg(j.progress) : r.busy ? '<span class="muted">job not seen yet</span>' : '<span class="muted">—</span>'}</td>
         <td>${j ? ciRef(j) : ''}</td>
         <td class="num">${j && j.startedAt ? esc(ciShort((Date.now() - j.startedAt) / 1000)) : ''}</td>
       </tr>`;
+    };
+    // One collapsible row per repository: counts in the summary, its runners inside.
+    const byRepo = new Map();
+    for (const r of runners) { if (!byRepo.has(r.repo)) byRepo.set(r.repo, []); byRepo.get(r.repo).push(r); }
+    const repoGroups = [...byRepo.entries()].sort((x, y) => x[0].localeCompare(y[0])).map(([repo, rs]) => {
+      const n = { busy: 0, idle: 0, parked: 0, offline: 0 };
+      for (const r of rs) n[r.status !== 'online' ? (brokerUp ? 'parked' : 'offline') : r.busy ? 'busy' : 'idle']++;
+      const worst = n.offline ? 'down' : n.busy || n.idle ? 'up' : 'parked';
+      const parts = [n.busy && `<span class="pct-warn">${n.busy} busy</span>`, n.idle && `<span class="pct-good">${n.idle} idle</span>`,
+        n.parked && `<span class="pct-info">${n.parked} parked</span>`, n.offline && `<span class="pct-bad">${n.offline} offline</span>`].filter(Boolean).join(' · ');
+      const jobs = rs.filter(r => r.job).map(r => ciJob(r.job)).join(', ');
+      const summary = `<span class="ci-repo-sum">${dot(worst)}<b>${esc(repo.replace(/^[^/]+\//, ''))}</b>
+        <span class="muted">${rs.length} runner${rs.length === 1 ? '' : 's'}</span> ${parts}${jobs ? ` <span class="muted">· running:</span> ${jobs}` : ''}</span>`;
+      const body = `<div class="table-wrap"><table class="ctable ct-ci"><thead><tr><th></th><th>Runner</th><th>State</th><th>Running now</th><th>Branch / PR</th><th>Elapsed</th></tr></thead>
+        <tbody>${rs.map(runnerRow).join('')}</tbody></table></div>`;
+      return details(`ci-repo:${repo}`, summary, body, 'ci-repo');
     }).join('');
     const gh = (ci.github || []).map(j => `<tr><td>${ciRepo(j.repo)}</td><td class="wrap">${ciJob(j)}${ciProg(j.progress)}</td><td>${ciRef(j)}</td><td>${esc(j.runner || '—')}</td><td class="num">${j.startedAt ? esc(ciShort((Date.now() - j.startedAt) / 1000)) : ''}</td></tr>`).join('');
     // The scheduler (lib/cibroker.js): one queue, oldest first, a fixed number of jobs at a time; "Run now" per job.
@@ -1002,8 +1019,8 @@ const Dash = (() => {
       ${ciStatusLine(ci)}
       ${kpis}
       <div class="hosts">${ciMachine(ci)}</div>
-      <div class="section-head"><h3>Runners <span class="muted">· ${runners.length} · one per repository (GitHub registers personal-account runners per repo)</span></h3></div>
-      ${tbl('ct-ci', '<th></th><th>Runner</th><th>Repository</th><th>State</th><th>Running now</th><th>Branch / PR</th><th>Elapsed</th>', runnerRows, 7, 'No self-hosted runners found.')}
+      <div class="section-head"><h3>Runners <span class="muted">· ${runners.length} in ${byRepo.size} repositories · ${brokerUp ? 'an always-on runner per repository (parked while the scheduler runs) plus one-shot runners it starts per job' : 'an always-on runner per repository'}</span></h3></div>
+      <div class="card ci-repos">${repoGroups || '<p class="muted">No self-hosted runners found.</p>'}</div>
       ${gh ? `<div class="section-head"><h3>Running on GitHub-hosted runners <span class="muted">· ${(ci.github || []).length}</span></h3></div>
       ${tbl('ct-ci', '<th>Repository</th><th>Job</th><th>Branch / PR</th><th>Runner</th><th>Elapsed</th>', gh, 5, '')}` : ''}
       <div class="section-head"><h3>Queue <span class="muted">· ${queue.length} · oldest first</span></h3></div>
@@ -1875,7 +1892,10 @@ const Dash = (() => {
     set('uptime', ((d.monitors || []).filter(m => m.status === 'down').length) + services().filter(s => s.status === 'down' && !s.stale).length + coreServers().filter(c => c.status === 'down' || c.status === 'degraded').length, 'bad');
     const wa = wmAttention(st.wm);
     set('webmanager', wa.filter(i => i.level !== 'info').length, wa.some(i => i.level === 'error') ? 'bad' : 'warn');
-    const ciOff = st.ci && st.ci.enabled ? (st.ci.runners || []).filter(r => r.status !== 'online').length : 0;
+    // Runners the scheduler parked are fine (not offline): count them only when the scheduler isn't running jobs.
+    const ciEx = (st.ci && st.ci.extra) || {};
+    const ciParking = ciEx.enabled && ciEx.broker && ciEx.broker.online && !ciEx.broker.fallback;
+    const ciOff = st.ci && st.ci.enabled && !ciParking ? (st.ci.runners || []).filter(r => r.status !== 'online').length : 0;
     set('ci', ciOff, 'bad');
     const sp = serverProblems();
     set('servers', sp.filter(i => i.level !== 'info').length, sp.some(i => i.level === 'err') ? 'bad' : 'warn');
