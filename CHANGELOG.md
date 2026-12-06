@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.28.1](https://github.com/coolguy1333/homelab-status/compare/v2.28.0...v2.28.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **broker:** give one-shot runners the PATH from .path ([9c76955](https://github.com/coolguy1333/homelab-status/commit/9c769552a4d3f918d6d42c46ccb12b98a48c7475))
+* **broker:** give one-shot runners the PATH from .path ([16a5ea5](https://github.com/coolguy1333/homelab-status/commit/16a5ea57034f3b39c4622efa08f70f09ec5d9495))
+* **ci:** show parked runners in blue and group runners by repository ([ea95d8d](https://github.com/coolguy1333/homelab-status/commit/ea95d8d722191c5f7be4e731d7024c1a7b8c4dfe))
+* **ci:** show parked runners in blue and group runners by repository ([246fc93](https://github.com/coolguy1333/homelab-status/commit/246fc93265e9f382ad32e976767b20659dcc39ab))
+
 ## [2.28.0](https://github.com/coolguy1333/homelab-status/compare/v2.27.0...v2.28.0) (2026-12-05)
 
 
