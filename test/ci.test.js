@@ -248,6 +248,8 @@ test('no token: idle, nothing fetched or written, the view says not configured',
 test('runner kind: own runner names and self-hosted labels are homelab, the GitHub Actions group is GitHub-hosted', () => {
   const own = new Set(['god-typer-1']);
   assert.equal(runnerKind({ runner: 'god-typer-1', labels: [] }, own), 'homelab');
+  assert.equal(runnerKind({ runner: null, labels: ['dependabot'], status: 'queued' }), 'homelab', 'Dependabot on self-hosted runners waits for a dependabot-labelled runner');
+  assert.equal(runnerKind({ runner: null, labels: ['ubuntu-latest'], status: 'queued' }), 'github');
   assert.equal(runnerKind({ runner: 'GitHub Actions 12', runnerGroup: 'GitHub Actions', labels: ['ubuntu-22.04'] }, own), 'github');
   assert.equal(runnerKind({ runner: 'other', runnerGroup: 'Default', labels: ['self-hosted'] }, own), 'homelab');
   assert.equal(runnerKind({ runner: null, labels: ['homelab'] }, own), 'homelab');
