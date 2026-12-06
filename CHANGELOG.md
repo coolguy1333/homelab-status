@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.29.0](https://github.com/coolguy1333/homelab-status/compare/v2.28.1...v2.29.0) (2026-12-06)
+
+
+### Features
+
+* **ci:** scheduler-only runners, every repository as a dropdown ([89dd04c](https://github.com/coolguy1333/homelab-status/commit/89dd04c186295b0f5fd756eddebc124d7ba0919f))
+* **ci:** scheduler-only runners, every repository as a dropdown ([7c2f662](https://github.com/coolguy1333/homelab-status/commit/7c2f6626712c037cb77e23c7d541d9755ed8e5b5))
+
 ## [2.28.1](https://github.com/coolguy1333/homelab-status/compare/v2.28.0...v2.28.1) (2026-12-06)
 
 
