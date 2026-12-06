@@ -327,10 +327,12 @@ runners.
 
 ### CI scheduler: one queue, oldest first
 
-A personal GitHub account can only register runners per repository, so each repository has its own always-on runner:
-every repository runs a job at the same time (an 8-core runner machine ends up with 15+ jobs), while a busy
-repository's jobs wait behind each other and GitHub picks which goes next. With `GITHUB_CI_ADMIN_TOKEN` and
-`CI_BROKER_TOKEN` set, this server schedules the jobs itself:
+A personal GitHub account can only register runners per repository. Instead of an always-on runner per repository
+(a busy repository's jobs wait behind each other while the others sit idle), this server schedules the jobs itself
+when `GITHUB_CI_ADMIN_TOKEN` and `CI_BROKER_TOKEN` are set. The homelab runs it with **no always-on runners at
+all**: the runner machine waits for jobs and starts a one-shot runner for each one. If neither status server can
+be reached, jobs wait in GitHub's queue until one is back. The Local CI page lists every repository as a dropdown
+with the runners scheduled for it.
 
 - One queue for every repository, **oldest job first**. A job starts while fewer than `CI_MAX_CONCURRENT` (16) run
   and the runner machine has room (load under `CI_MAX_LOAD`, memory + swap over `CI_MIN_FREE_MB`), so light jobs fill
