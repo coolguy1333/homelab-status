@@ -172,7 +172,7 @@ details[open] summary { margin-bottom: 8px; }
 .dot.up { background: var(--up); box-shadow: 0 0 0 4px var(--up-soft); }
 .dot.down { background: var(--down); box-shadow: 0 0 0 4px var(--down-soft); animation: pulse 1.6s infinite; }
 .dot.pending { background: var(--pending); box-shadow: 0 0 0 4px var(--pending-soft); }
-.dot.parked { background: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
+.dot.waiting { background: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
 .m-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .m-sub { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .badge { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 1px 6px; border-radius: 4px; background: var(--panel-2); color: var(--muted); margin-right: 6px; vertical-align: 1px; }

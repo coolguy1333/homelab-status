@@ -935,7 +935,7 @@ const Dash = (() => {
     const share = t.homelabMinutes + t.githubMinutes ? Math.round((t.homelabMinutes / (t.homelabMinutes + t.githubMinutes)) * 100) : null;
     const longest = queue.length ? Math.max(...queue.map(q => q.waitSec || 0)) : 0;
     const kpis = `<div class="kpis">
-      ${ex.enabled ? kpi('Running', `${ex.running}<span class="kpi-of">/${ex.max}</span>`, `${ex.starting ? `${ex.starting} starting · ` : ''}scheduler ${brokerUp ? 'on' : 'waiting for the runner machine'}`, brokerUp ? '' : 'warn')
+      ${ex.enabled ? kpi('Running', `${ex.running}<span class="kpi-of">/${ex.max}</span>`, `${ex.starting ? `${ex.starting} starting · ` : ''}${!brokerUp ? 'scheduler waiting for the runner machine' : ex.running || ex.starting ? 'scheduler on' : 'waiting for jobs'}`, brokerUp ? '' : 'warn')
         : kpi('Runners online', `${online.length}<span class="kpi-of">/${runners.length}</span>`, `${runners.length - online.length} offline`, online.length < runners.length ? 'bad' : '')}
       ${kpi('Busy', busy.length, `${online.length - busy.filter(r => r.status === 'online').length} idle`)}
       ${kpi('Queued', queue.length, queue.length ? `longest ${esc(ciShort(longest))}` : 'nothing waiting', queue.length && longest > 600 ? 'warn' : '')}
@@ -951,7 +951,7 @@ const Dash = (() => {
         : r.status !== 'online' ? '<span class="pct-bad">offline</span>'
         : r.busy ? '<span class="pct-warn">busy</span>' : '<span class="pct-good">idle</span>';
       return `<tr>
-        <td>${dot(r.status === 'online' ? 'up' : parked ? 'parked' : 'down')}</td>
+        <td>${dot(r.status === 'online' ? 'up' : parked ? 'waiting' : 'down')}</td>
         <td><b>${esc(r.name)}</b> ${/^jit-/.test(r.name) ? '<span class="vm-tag ci-kind" title="Started by the scheduler for one job, removed when it ends">one-shot</span>' : '<span class="vm-tag ci-kind gh" title="Registered once for this repository, kept running">always-on</span>'}</td>
         <td>${state}</td>
         <td class="wrap">${j ? ciJob(j) + ciProg(j.progress) : r.busy ? '<span class="muted">job not seen yet</span>' : '<span class="muted">—</span>'}</td>
@@ -959,22 +959,6 @@ const Dash = (() => {
         <td class="num">${j && j.startedAt ? esc(ciShort((Date.now() - j.startedAt) / 1000)) : ''}</td>
       </tr>`;
     };
-    // One collapsible row per repository: counts in the summary, its runners inside.
-    const byRepo = new Map();
-    for (const r of runners) { if (!byRepo.has(r.repo)) byRepo.set(r.repo, []); byRepo.get(r.repo).push(r); }
-    const repoGroups = [...byRepo.entries()].sort((x, y) => x[0].localeCompare(y[0])).map(([repo, rs]) => {
-      const n = { busy: 0, idle: 0, parked: 0, offline: 0 };
-      for (const r of rs) n[r.status !== 'online' ? (brokerUp ? 'parked' : 'offline') : r.busy ? 'busy' : 'idle']++;
-      const worst = n.offline ? 'down' : n.busy || n.idle ? 'up' : 'parked';
-      const parts = [n.busy && `<span class="pct-warn">${n.busy} busy</span>`, n.idle && `<span class="pct-good">${n.idle} idle</span>`,
-        n.parked && `<span class="pct-info">${n.parked} parked</span>`, n.offline && `<span class="pct-bad">${n.offline} offline</span>`].filter(Boolean).join(' · ');
-      const jobs = rs.filter(r => r.job).map(r => ciJob(r.job)).join(', ');
-      const summary = `<span class="ci-repo-sum">${dot(worst)}<b>${esc(repo.replace(/^[^/]+\//, ''))}</b>
-        <span class="muted">${rs.length} runner${rs.length === 1 ? '' : 's'}</span> ${parts}${jobs ? ` <span class="muted">· running:</span> ${jobs}` : ''}</span>`;
-      const body = `<div class="table-wrap"><table class="ctable ct-ci"><thead><tr><th></th><th>Runner</th><th>State</th><th>Running now</th><th>Branch / PR</th><th>Elapsed</th></tr></thead>
-        <tbody>${rs.map(runnerRow).join('')}</tbody></table></div>`;
-      return details(`ci-repo:${repo}`, summary, body, 'ci-repo');
-    }).join('');
     const gh = (ci.github || []).map(j => `<tr><td>${ciRepo(j.repo)}</td><td class="wrap">${ciJob(j)}${ciProg(j.progress)}</td><td>${ciRef(j)}</td><td>${esc(j.runner || '—')}</td><td class="num">${j.startedAt ? esc(ciShort((Date.now() - j.startedAt) / 1000)) : ''}</td></tr>`).join('');
     // The scheduler (lib/cibroker.js): one queue, oldest first, a fixed number of jobs at a time; "Run now" per job.
     const exActive = (ex.helpers || []).filter(h => ['pending', 'claimed', 'running'].includes(h.state));
@@ -993,14 +977,39 @@ const Dash = (() => {
     }).join('');
     const exState = h => h.state === 'running' ? '<span class="pct-warn">running</span>' : h.state === 'pending' ? '<span class="muted">waiting for the runner machine</span>'
       : h.state === 'claimed' ? '<span class="muted">starting</span>' : h.state === 'failed' ? '<span class="pct-bad">failed</span>' : '<span class="pct-good">done</span>';
-    const exRows = (ex.helpers || []).slice(0, 15).map(h => `<tr><td>${exState(h)}</td><td><b>${esc(h.name)}</b></td><td>${ciRepo(h.repo)}</td>
+    const exRow = h => `<tr><td>${exState(h)}</td><td><b>${esc(h.name)}</b></td><td>${ciRepo(h.repo)}</td>
       <td class="wrap">${h.ran ? (h.ran.url ? `<a href="${esc(h.ran.url)}" target="_blank" rel="noopener noreferrer">${esc(h.ran.name)}</a>` : esc(h.ran.name)) : h.job ? `<span class="muted">for</span> ${esc(h.job.name)}` : ''}${h.state === 'running' ? ciProg(((runners.find(r => r.repo === h.repo && r.name === h.name) || {}).job || {}).progress) : ''}</td>
       <td>${h.reason === 'manual' ? `Run now${h.by ? ` <span class="muted">· ${esc(h.by)}</span>` : ''}` : 'queue'}</td>
-      <td class="wrap muted">${esc(h.result || '')}</td><td><span title="${esc(fmtDate(h.createdAt))}">${esc(ago(h.createdAt))}</span></td></tr>`).join('');
-    const exNote = !ex.enabled ? `Scheduler off (each repository's runner takes its own jobs): ${esc(ex.reason || '')}.`
+      <td class="wrap muted">${esc(h.result || '')}</td><td><span title="${esc(fmtDate(h.createdAt))}">${esc(ago(h.createdAt))}</span></td></tr>`;
+    const exRows = (ex.helpers || []).slice(0, 15).map(exRow).join('');
+    // One collapsible row per repository (every repository, even with no runner): what runs and waits there in the
+    // summary; the runners the scheduler started for it (and any always-on ones) inside.
+    const alwaysOn = runners.filter(r => !/^jit-/.test(r.name));
+    const repoNames = [...new Set([...(ci.repos || []).map(r => r.repo), ...runners.map(r => r.repo)])].sort((x, y) => x.localeCompare(y));
+    const repoGroups = repoNames.map(repo => {
+      const info = (ci.repos || []).find(r => r.repo === repo) || {};
+      const hs = (ex.helpers || []).filter(h => h.repo === repo);
+      const act = hs.filter(h => ['pending', 'claimed', 'running'].includes(h.state));
+      const nRun = act.filter(h => h.state === 'running').length, nStart = act.length - nRun;
+      const nQ = queue.filter(q => q.repo === repo).length;
+      const ao = alwaysOn.filter(r => r.repo === repo);
+      const aoOff = ao.filter(r => r.status !== 'online' && !brokerUp).length;
+      const last = (ci.recent || []).find(j => j.repo === repo);
+      const parts = [nRun && `<span class="pct-warn">${nRun} running</span>`, nStart && `<span class="pct-warn">${nStart} starting</span>`,
+        nQ && `<span class="pct-warn">${nQ} queued</span>`, aoOff && `<span class="pct-bad">${aoOff} offline</span>`].filter(Boolean).join(' · ')
+        || '<span class="pct-info">waiting for jobs</span>';
+      const jobs = act.filter(h => h.job || h.ran).map(h => esc((h.ran || h.job).name)).join(', ');
+      const summary = `<span class="ci-repo-sum">${dot(nRun || nStart ? 'up' : aoOff ? 'down' : 'waiting')}<b>${esc(repo.replace(/^[^/]+\//, ''))}</b>${info.private ? ' <span class="vm-tag ci-kind gh">private</span>' : ''}
+        ${parts}${jobs ? ` <span class="muted">· ${jobs}</span>` : ''}${last ? ` <span class="muted">· last job</span> ${ciConclusion(last.conclusion)} <span class="muted">${esc(ago(last.completedAt))}</span>` : ''}</span>`;
+      const body = `<div class="table-wrap">${hs.length ? `<table class="ctable ct-ci"><thead><tr><th>State</th><th>Runner</th><th>Repository</th><th>Job</th><th>Why</th><th>Result</th><th>Started</th></tr></thead>
+        <tbody>${hs.slice(0, 10).map(exRow).join('')}</tbody></table>` : '<p class="muted small-note">No runners scheduled here recently. One starts up when a job is queued.</p>'}
+        ${ao.length ? `<table class="ctable ct-ci"><thead><tr><th></th><th>Always-on runner</th><th>State</th><th>Running now</th><th>Branch / PR</th><th>Elapsed</th></tr></thead><tbody>${ao.map(runnerRow).join('')}</tbody></table>` : ''}</div>`;
+      return details(`ci-repo:${repo}`, summary, body, 'ci-repo');
+    }).join('');
+    const exNote = !ex.enabled ? `Scheduler off, so jobs only run on always-on runners (there may be none): ${esc(ex.reason || '')}.`
       : `One queue for every repository: jobs start oldest first, each on a fresh one-shot runner, up to ${ex.max} at a time while the runner machine's load stays under ${ex.maxLoad} and ${ex.minFreeMb} MB of memory + swap are free${ex.machine ? ` (now: load ${ex.machine.load1 != null ? ex.machine.load1.toFixed(1) : '?'}${ex.machine.cores ? ` on ${ex.machine.cores} cores` : ''}, ${ex.machine.memFreeMb != null ? `${(ex.machine.memFreeMb / 1024).toFixed(1)} GB memory` : '?'}${ex.machine.swapFreeMb != null ? ` + ${(ex.machine.swapFreeMb / 1024).toFixed(1)} GB swap` : ''} free)` : ''}${ex.held ? ` · <span class="pct-warn">holding: ${esc(ex.held)}</span>` : ''}; <b>Run now</b> starts a job straight away, past the limits. `
         + `Inside one repository GitHub picks which of its queued jobs a new runner gets (normally the oldest). Runner machine: ${!ex.broker ? '<span class="pct-bad">never connected</span>'
-          : !ex.broker.online ? `<span class="pct-bad">not connected since ${esc(ago(ex.broker.seenAt))}</span> (after 5 min it lets every repository's runner take jobs again)`
+          : !ex.broker.online ? `<span class="pct-bad">not connected since ${esc(ago(ex.broker.seenAt))}</span> (jobs wait in GitHub's queue until it reconnects)`
           : ex.broker.fallback ? '<span class="pct-warn">reconnected, still on fallback</span>' : `<span class="pct-good">connected</span>${ex.broker.version ? ` (broker ${esc(ex.broker.version)})` : ''}`}.`;
     const recentRows = (ci.recent || []).map(j => `<tr>
       <td>${ciConclusion(j.conclusion)}</td>
@@ -1019,15 +1028,15 @@ const Dash = (() => {
       ${ciStatusLine(ci)}
       ${kpis}
       <div class="hosts">${ciMachine(ci)}</div>
-      <div class="section-head"><h3>Runners <span class="muted">· ${runners.length} in ${byRepo.size} repositories · ${brokerUp ? 'an always-on runner per repository (parked while the scheduler runs) plus one-shot runners it starts per job' : 'an always-on runner per repository'}</span></h3></div>
-      <div class="card ci-repos">${repoGroups || '<p class="muted">No self-hosted runners found.</p>'}</div>
+      <div class="section-head"><h3>Repositories <span class="muted">· ${repoNames.length} · open one to see the runners scheduled for it${alwaysOn.length ? ` · ${alwaysOn.length} always-on runner${alwaysOn.length === 1 ? '' : 's'}` : ''}</span></h3></div>
+      <div class="card ci-repos">${repoGroups || '<p class="muted">No repositories found.</p>'}</div>
       ${gh ? `<div class="section-head"><h3>Running on GitHub-hosted runners <span class="muted">· ${(ci.github || []).length}</span></h3></div>
       ${tbl('ct-ci', '<th>Repository</th><th>Job</th><th>Branch / PR</th><th>Runner</th><th>Elapsed</th>', gh, 5, '')}` : ''}
       <div class="section-head"><h3>Queue <span class="muted">· ${queue.length} · oldest first</span></h3></div>
       <p class="muted small-note">${exNote}</p>
       ${tbl('ct-ci', '<th>Repository</th><th>Job</th><th>Branch / PR</th><th>Waiting for</th><th>Waiting</th><th></th>', queueRows, 6, 'No jobs waiting.')}
-      ${exRows ? `<div class="section-head"><h3>Scheduled runners <span class="muted">· ${exActive.length} active</span></h3></div>
-      ${tbl('ct-ci', '<th>State</th><th>Runner</th><th>Repository</th><th>Job</th><th>Why</th><th>Result</th><th>Started</th>', exRows, 7, '')}` : ''}
+      ${ex.enabled ? `<div class="section-head"><h3>Scheduled runners <span class="muted">· ${exActive.length ? `${exActive.length} active` : 'waiting for jobs'} · one per job, started when the job's turn comes</span></h3></div>
+      ${tbl('ct-ci', '<th>State</th><th>Runner</th><th>Repository</th><th>Job</th><th>Why</th><th>Result</th><th>Started</th>', exRows, 7, 'Waiting for jobs: a runner starts up when a queued job\'s turn comes.')}` : ''}
       <div class="section-head"><h3>Recent jobs <span class="muted">· last ${(ci.recent || []).length}</span></h3></div>
       ${tbl('ct-ci', '<th>Result</th><th>Repository</th><th>Job</th><th>Branch / PR</th><th>Duration</th><th>Queue wait</th><th>Runner</th><th>Finished</th>', recentRows, 8, 'No finished jobs seen yet.')}
       <div class="section-head"><h3>Last ${s.days || 14} days <span class="muted">· ${ci.historySince ? `since this server started counting, ${esc(fmtDay(ci.historySince))}` : 'nothing counted yet'} · days in ${esc(s.timeZone || 'UTC')} · pass rate = passed / (passed + failed)</span></h3></div>
@@ -1895,7 +1904,9 @@ const Dash = (() => {
     // Runners the scheduler parked are fine (not offline): count them only when the scheduler isn't running jobs.
     const ciEx = (st.ci && st.ci.extra) || {};
     const ciParking = ciEx.enabled && ciEx.broker && ciEx.broker.online && !ciEx.broker.fallback;
-    const ciOff = st.ci && st.ci.enabled && !ciParking ? (st.ci.runners || []).filter(r => r.status !== 'online').length : 0;
+    // With no always-on runners, a scheduler that can't reach the runner machine means no CI at all: flag it.
+    const ciOff = !(st.ci && st.ci.enabled) || ciParking ? 0
+      : (st.ci.runners || []).filter(r => r.status !== 'online' && !/^jit-/.test(r.name)).length || (ciEx.enabled ? 1 : 0);
     set('ci', ciOff, 'bad');
     const sp = serverProblems();
     set('servers', sp.filter(i => i.level !== 'info').length, sp.some(i => i.level === 'err') ? 'bad' : 'warn');
