@@ -452,7 +452,7 @@ function dashboardCi(ci, cts = []) {
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const duration = sec => { sec = Math.max(0, Math.round(sec)); const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60; return d ? `${d}d ${h}h ${m}m` : h ? `${h}h ${m}m` : m ? `${m}m ${s}s` : `${s}s`; };
   const helpers = {
-    st: { ci, open: new Set() }, esc, duration, ago: () => '1m ago', fmtDate: t => new Date(t).toISOString(), fmtDay: t => new Date(t).toISOString().slice(0, 10), fmtTime: t => new Date(t).toISOString().slice(11, 16),
+    st: { ci, open: new Set() }, state: { data: {} }, esc, duration, ago: () => '1m ago', fmtDate: t => new Date(t).toISOString(), fmtDay: t => new Date(t).toISOString().slice(0, 10), fmtTime: t => new Date(t).toISOString().slice(11, 16),
     dot: c => `<span class="dot inline ${c}"></span>`, empty: t => `<div class="card empty"><p class="muted">${esc(t)}</p></div>`,
     pageHead: (t, s) => `<div class="page-head"><h2>${esc(t)}</h2><p>${s}</p></div>`,
     kpi: (l, v, s) => `<div class="kpi"><div>${esc(l)}</div><div>${v}</div><div>${s}</div></div>`,
@@ -479,6 +479,27 @@ test('the Local CI page: "not set up" note without a token, and every section wi
   for (const m of html.matchAll(/href="([^"]+)"/g)) assert.match(m[1], /^https:\/\/github\.com\//);
   assert.match(dashboardCi(view, []), /No container matching "gh-runner"/);
   assert.ok(!html.includes(TOKEN));
+});
+
+test('the Local CI page with the scheduler on: every repository is a dropdown with its scheduled runners, idle ones say waiting', async () => {
+  const { ci } = makeCi({ answers: gh() });
+  await ci.poll();
+  const view = JSON.parse(JSON.stringify(ci.view()));
+  const repo = view.repos[0].repo;
+  view.repos.push({ repo: `${OWNER}/quiet`, private: true });
+  view.extra = { enabled: true, max: 16, running: 1, starting: 0, maxLoad: 12, minFreeMb: 1536, broker: { online: true, fallback: false, version: '1.1.0' },
+    helpers: [{ name: 'jit-site-100-abc', repo, state: 'running', reason: 'queue', job: { name: 'unit <b>' }, createdAt: T0 },
+      { name: 'jit-site-101-def', repo, state: 'done', reason: 'queue', result: 'finished', ran: { name: 'lint', url: `https://github.com/${repo}/actions/runs/1` }, createdAt: T0 }] };
+  view.runners = [];
+  const html = dashboardCi(view, []);
+  assert.match(html, /Repositories <span class="muted">· \d+/);
+  const dropdowns = html.match(/<details><summary><span class="ci-repo-sum">/g) || [];
+  assert.equal(dropdowns.length, view.repos.length, 'one dropdown per repository');
+  assert.ok(html.includes(`<b>${repo.split('/')[1]}</b>`) && html.includes('<b>quiet</b>'));
+  assert.ok(html.includes('jit-site-100-abc') && html.includes('1 running'), 'scheduled runner inside its repository');
+  assert.match(html, /quiet<\/b> <span class="vm-tag ci-kind gh">private<\/span>\s*<span class="pct-info">waiting for jobs<\/span>/);
+  assert.ok(!html.includes('unit <b>'), 'job names are escaped');
+  assert.ok(!html.includes('parked'), 'no parked runners without always-on runners');
 });
 
 test('the nav has a Local CI tab and a page section', () => {
