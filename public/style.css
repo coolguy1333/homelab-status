@@ -828,3 +828,22 @@ a.head-status:hover { filter: brightness(.95); }
 .ci-repos details.ci-repo[open] > summary { background: var(--panel-2); }
 .ci-repo-sum { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .ci-repos .table-wrap { padding: 0 8px 8px; }
+
+/* Backups: 24-hour timeline of backup jobs, nightly updates and the backup server's jobs */
+.timeline { display: grid; gap: 4px; font-size: 12px; }
+.tl-row { display: grid; grid-template-columns: minmax(140px, 220px) 1fr; gap: 10px; align-items: center; }
+.timeline.compact .tl-row { grid-template-columns: 130px 1fr; }
+.tl-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-label small { display: block; font-size: 11px; }
+.tl-track { position: relative; height: 18px; background: var(--panel-2, rgba(127,127,127,.08)); border-radius: 4px; }
+.tl-axis .tl-track { background: none; height: 16px; }
+.tl-tick { position: absolute; top: 0; transform: translateX(-50%); color: var(--muted); font-size: 11px; white-space: nowrap; }
+.tl-run { position: absolute; top: 3px; bottom: 3px; min-width: 3px; border-radius: 3px; background: var(--accent); opacity: .85; }
+.tl-run.k-update { background: var(--up); }
+.tl-run.k-pbs { background: var(--muted); }
+.tl-run.overlap { background: var(--pending); outline: 2px solid var(--pending); opacity: 1; z-index: 1; }
+.tl-warn { margin-top: 6px; }
+.ct-jobs td { vertical-align: top; }
+.ct-jobs .tl-next div { white-space: nowrap; }
+.ct-jobs .tl-guests { max-width: 320px; }
+.small { font-size: 12px; }

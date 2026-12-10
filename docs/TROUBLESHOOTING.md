@@ -92,3 +92,17 @@ reboots and starts a container a reboot left stopped. The real fix is the schedu
 `update_time` falls on a backup job's start. Re-run `install.sh` with a time between backups (for `*/2:00` backups,
 half past an even hour), or set `update_time` in `config.json` and `OnCalendar` in `/etc/systemd/system/hl-update.timer`,
 then `systemctl daemon-reload && systemctl restart hl-update.timer`.
+
+## A backup shows "1 byte" or "not verified"
+
+A backup that is still being written to a Proxmox Backup Server is listed by Proxmox with no size, which it shows
+as 1 byte, and it can't be verified yet. Since agent 1.25.0 such a backup isn't counted as the last one: the guest
+shows **backing up** next to its previous backup instead. "not yet" under Verified means the backup server's verify
+job hasn't reached that backup (it runs on its own schedule, listed under Backup jobs).
+
+## Changing the nightly update time started an update run straight away
+
+`hl-update.timer` is `Persistent=true`: restarting it after moving its time later in the day (e.g. 04:00 → 04:30
+after 04:30 has passed) makes systemd "catch up" on today's slot. Since agent 1.25.0, `install.sh` marks the timer as just run when
+it changes the time, so this no longer happens. If you edit the timer by hand, run
+`touch /var/lib/systemd/timers/stamp-hl-update.timer` before `systemctl restart hl-update.timer`.

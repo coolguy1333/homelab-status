@@ -43,7 +43,7 @@ Read endpoints (`/api/status`, `GET /api/monitors/:id`) are public when *Public 
 | DELETE | `/api/oauth/clients/:id` | control | Revoke a connected client (all its tokens stop working). |
 | GET | `/api/export` | admin | Download monitors and settings as JSON. |
 | POST | `/api/import` | control | `{"monitors": [...]}` — adds monitors (same fields as create). |
-| GET | `/api/infra` | admin | Agents (reports, tasks, decisions, nightly `policy`, live update `progress`), internal services and chats. |
+| GET | `/api/infra` | admin | Agents (reports, tasks, decisions, nightly `policy`, live update `progress`), internal services and chats, and `backups`: every backup job once (`jobs`: schedule, `scheduleText`, `nextRuns`, guests, retention, `lastRuns`) and the 24-hour `timeline` (agent 1.25+). |
 | POST | `/api/infra/:agent/actions` | control | `{"type", "vmid"}`. Container types: `start`, `shutdown`, `reboot`, `snapshot`, `backup`, `check`, `update`, `update-security`. Host types (no `vmid`): `update-all`, `update-all-security`, `check-updates`. Backup server types (no `vmid`, only the agent that manages it): `check-pbs-updates`, `pbs-update-all`, `pbs-update-security`. |
 | GET | `/api/infra/:agent/logs` | admin | The newest lines (up to 1000) of that agent's `~/agent/logs/agent.log`: `{ "lines": [{ "t", "p" (process), "l" (info/warn/error), "m" }] }` (agent 1.9+). |
 | GET | `/api/infra/:agent/events` | admin | The agent's event history kept by the dashboard (what Activity shows): up to 3000 events, 30 days. |

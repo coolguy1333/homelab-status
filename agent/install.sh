@@ -149,6 +149,7 @@ ExecStart=/usr/bin/python3 $A/hl_agent.py update
 KillMode=process
 TimeoutStartSec=8h
 EOF
+OLD_UPDATE_AT=$(sed -n 's/^OnCalendar=\*-\*-\* \([0-9:]*\):00$/\1/p' /etc/systemd/system/hl-update.timer 2>/dev/null)
 cat > /etc/systemd/system/hl-update.timer <<EOF
 [Unit]
 Description=Homelab agent: nightly updates at $UPDATE_AT
@@ -209,6 +210,12 @@ echo "net.ipv4.ping_group_range = $G $G" > /etc/sysctl.d/90-hl-agent-ping.conf
 sysctl -q -p /etc/sysctl.d/90-hl-agent-ping.conf || true
 
 systemctl daemon-reload
+# A new update time later in the day would make the Persistent timer "catch up" and start an update run right
+# away (its last run is before today's new slot). Mark it as just run, so the next run is at the new time.
+if [ -n "$OLD_UPDATE_AT" ] && [ "$OLD_UPDATE_AT" != "$UPDATE_AT" ]; then
+  touch /var/lib/systemd/timers/stamp-hl-update.timer 2>/dev/null || true
+  systemctl restart hl-update.timer
+fi
 systemctl enable -q --now hl-report.timer hl-update.timer hl-poll.service
 systemctl restart hl-poll.service
 echo "installed $NAME (host $HOST, vmid $VMID, updates at $UPDATE_AT)"
