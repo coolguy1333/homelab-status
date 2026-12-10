@@ -26,6 +26,9 @@ Bash, SSH and the files here.
   - `hl-update.timer`, nightly: for each container: snapshot (`hlauto<date>`), a rule-based risk check of
     pending apt updates (no Claude), install (security always; everything if low-risk), a health check, and automatic rollback
     if services broke. Risky updates and anything on the host wait for approval on the dashboard.
+    Backups go first: the run waits for a running backup, and each container for its backup lock before its
+    snapshot and before a reboot (`backup_wait_min`, default 30 min). Don't `pct unlock` a container while a
+    backup of it runs.
     The dashboard can switch the nightly run to **security updates only** (stored as `policy` in
     `~/agent/state.json`); then only security updates go in and nothing else is held for approval.
   - **One host updates at a time.** Update runs, single updates and approved host reboots take the
