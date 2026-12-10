@@ -366,6 +366,7 @@ the scheduler too once a repository has **Settings → Advanced Security → Dep
 | `ci.json` | Local CI: repositories, runners and running jobs from the last poll, finished jobs (35 days) and which run attempts were already fetched (no token) | every poll |
 | `oauth.json` | Claude connector: registered clients, grants, SHA-256 hashes of codes and tokens | on connect, refresh, revoke |
 | `admin-password.txt` | generated API token | first start |
+| `infra.json` | agents' last reports, decisions, tasks, chats, nightly policy, and the backup plan (`backupPlan`: plan, on/off, revision, where each value came from, overwrite approvals) | on change (500 ms later) |
 
 Retention: individual check results are kept for **24 hours**; hourly summaries for **90 days**; the last 100 status events per monitor. A monitor checked every 60 s uses roughly 200 KB of history (every 20 s, the default since 2.14: about 600 KB). Files are written atomically (temp file + rename), so a crash mid-write won't corrupt them. If a file is unreadable on startup it is renamed to `*.corrupt-<timestamp>` and a fresh one is started.
 

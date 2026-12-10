@@ -29,6 +29,9 @@ Bash, SSH and the files here.
     Backups go first: the run waits for a running backup, and each container for its backup lock before its
     snapshot and before a reboot (`backup_wait_min`, default 30 min). Don't `pct unlock` a container while a
     backup of it runs.
+    Backup jobs `hls-backup-N` (comment "managed by homelab-status") belong to the dashboard's backup plan
+    (Backups > Plan): don't edit, enable/disable or delete them, nor re-enable jobs the plan disabled; change
+    the plan on the dashboard instead.
     The dashboard can switch the nightly run to **security updates only** (stored as `policy` in
     `~/agent/state.json`); then only security updates go in and nothing else is held for approval.
   - **One host updates at a time.** Update runs, single updates and approved host reboots take the

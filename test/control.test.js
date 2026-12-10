@@ -42,6 +42,9 @@ const CONTROL_ROUTES = [
   ['POST', '/api/settings/test-notification', {}],
   ['DELETE', `/api/oauth/clients/hsc_${'0'.repeat(32)}`],
   ['POST', '/api/import', { monitors: [] }],
+  ['PUT', '/api/backup-plan', { plan: { storage: 'x' } }],
+  ['POST', '/api/backup-plan/state', { enabled: true }],
+  ['POST', '/api/backup-plan/overwrite', { job: 'hls-backup-1' }],
 ];
 
 let certServer, certsUrl;
@@ -181,4 +184,25 @@ test('review fixes: __proto__-style ids never reach an object; webhook URLs only
   assert.deepEqual(token.body.webhooks, ['https://discord.com/…']);
   const exp = await s.call('GET', '/api/export', { headers: asToken });
   assert.ok(!JSON.stringify(exp.body).includes('supersecret'));
+});
+
+test('backup plan: only JSON is accepted (CSRF), and the plan is saved off', async t => {
+  const s = await startServer({ ADMIN_EMAILS: 'owner@example.com' });
+  t.after(() => s.stop());
+  const h = asUser('owner@example.com');
+  for (const [method, p] of [['PUT', '/api/backup-plan'], ['POST', '/api/backup-plan/state'], ['POST', '/api/backup-plan/overwrite']]) {
+    const form = await s.call(method, p, { headers: { ...h, 'Content-Type': 'text/plain' }, body: { enabled: true } });
+    assert.equal(form.status, 415, `${method} ${p}`);
+  }
+  const plan = { guests: { all: true, exclude: [] }, storage: 'HOLY', frequency: { kind: 'every', hours: 2, minute: 0 }, mode: 'snapshot', preUpdateBackup: true };
+  const saved = await s.call('PUT', '/api/backup-plan', { headers: h, body: { plan } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.saved, true);
+  assert.equal(saved.body.enabled, false);
+  const on = await s.call('POST', '/api/backup-plan/state', { headers: h, body: { enabled: true } });
+  assert.equal(on.body.enabled, true);
+  const bad = await s.call('POST', '/api/backup-plan/overwrite', { headers: h, body: { job: 'backup-a3e86d23-5112' } });
+  assert.equal(bad.status, 400);   // only jobs it manages can be overwritten
+  const infra = await s.call('GET', '/api/infra', { headers: h });
+  assert.equal(infra.body.backupPlan.enabled, true);
 });
