@@ -60,6 +60,8 @@ fi
 
 NAME=${1:?name}; HOST=${2:?proxmox host ip}; VMID=${3:?own vmid}; UPDATE_AT=${4:-04:00}; shift 4 || true
 SITES=("$@")
+# It goes into a systemd unit and config.json: only a plain 24-hour HH:MM.
+[[ $UPDATE_AT =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { echo "nightly update time must be HH:MM (e.g. 04:30), got: $UPDATE_AT"; exit 1; }
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 
 install -d -o agent -g agent -m 700 "$A" "$A/logs"
