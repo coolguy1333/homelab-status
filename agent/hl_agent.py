@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.24.0"
+VERSION = "1.25.0"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -574,6 +574,17 @@ def host_zone():
     return zone(name) if name and re.match(r"^[A-Za-z0-9_+./-]+$", name) else zone()
 
 
+def update_next(n=2):
+    """The next n nightly update starts (ms), from update_time in this container's zone (hl-update.timer's)."""
+    from datetime import datetime, timezone
+    m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", str(CFG.get("update_time") or "").strip())
+    tz = zone()
+    if not m or not tz:
+        return []
+    spec = parse_calendar(f"{int(m.group(1))}:{m.group(2)}")
+    return [int(t.timestamp() * 1000) for t in calendar_next(spec, datetime.now(timezone.utc), n, tz)]
+
+
 def backup_wait_min():
     try:
         return max(0, int(CFG.get("backup_wait_min", 30)))
@@ -620,6 +631,250 @@ def overlap_text(node, ov, wait_min):
             f"Move update_time between backups (for */2:00 backups, half past an even hour).")
 
 
+def split_calendar_tz(event):
+    """systemd timers may end their calendar with a time zone ("*-*-* 01:15:00 America/Chicago"):
+    (event without it, zone name or None)."""
+    toks = str(event or "").split()
+    if len(toks) > 1 and (("/" in toks[-1] and toks[-1][0].isalpha()) or toks[-1].upper() in ("UTC", "GMT")):
+        return " ".join(toks[:-1]), toks[-1]
+    return " ".join(toks), None
+
+
+def _ranges(vals):
+    """[1,2,3,5] -> "1–3, 5" """
+    vals, out, i = sorted(vals), [], 0
+    while i < len(vals):
+        j = i
+        while j + 1 < len(vals) and vals[j + 1] == vals[j] + 1:
+            j += 1
+        out.append(str(vals[i]) if j == i else f"{vals[i]}–{vals[j]}" if j > i + 1 else f"{vals[i]}, {vals[j]}")
+        i = j + 1
+    return ", ".join(out)
+
+
+def _step(vals, size):
+    """The step k if vals is 0..size-1 every k from its first value (first < k), else None."""
+    vals = sorted(vals)
+    if len(vals) < 2:
+        return None
+    k = vals[1] - vals[0]
+    if k <= 0 or size % k or vals[0] >= k or vals != list(range(vals[0], size, k)):
+        return None
+    return k
+
+
+def describe_calendar(spec):
+    """Plain words for a parsed schedule ("every 2 hours, on the hour", "daily at 04:00", "on weekends at 03:15"),
+    or None when it is too irregular to say simply (then show the raw event)."""
+    if not spec:
+        return None
+    hours, minutes = sorted(spec["hour"]), sorted(spec["minute"])
+    allh = len(hours) == 24
+    if len(minutes) == 60:
+        when = "every minute" if allh else None
+    elif len(minutes) > 1:
+        k = _step(minutes, 60)
+        when = f"every {k} minutes" if k and allh and minutes[0] == 0 else (
+            f"every {k} minutes from :{minutes[0]:02d}" if k and allh else None)
+    else:
+        m = minutes[0]
+        k = 1 if allh else _step(hours, 24)
+        if k and k != 1 and hours[0] != 0 and len(hours) <= 4:
+            k = None   # "daily at 01:00, 13:00" reads better than "every 12 hours from 01:00"
+        if k == 1:
+            when = "every hour, on the hour" if m == 0 else f"every hour at :{m:02d}"
+        elif k:
+            when = (f"every {k} hours, on the hour" if m == 0 and hours[0] == 0 else
+                    f"every {k} hours at :{m:02d}" if hours[0] == 0 else f"every {k} hours from {hours[0]:02d}:{m:02d}")
+        elif len(hours) == 1:
+            when = f"at {hours[0]:02d}:{m:02d}"
+        elif len(hours) <= 6:
+            when = "at " + ", ".join(f"{h:02d}:{m:02d}" for h in hours)
+        else:
+            when = None
+    if when is None:
+        return None
+    days = []
+    wd = spec["wd"]
+    if wd is not None and len(wd) < 7:
+        days.append("on weekdays (Mon–Fri)" if wd == frozenset(range(5)) else "on weekends" if wd == frozenset({5, 6})
+                    else "on " + ", ".join(WEEKDAYS[i].capitalize() for i in sorted(wd)))
+    if len(spec["day"]) < 31:
+        days.append(f"on day {_ranges(spec['day'])} of the month")
+    if len(spec["month"]) < 12:
+        names = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        days.append("in " + ", ".join(names[i - 1] for i in sorted(spec["month"])))
+    if spec["year"] is not None:
+        days.append("in " + _ranges(spec["year"]))
+    if when.startswith("at ") and not days:
+        return "daily " + when
+    return ", ".join([when] + days) if when.startswith("every") else " ".join(days + [when])
+
+
+CRON_WORDS = {"@hourly": "0 * * * *", "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@weekly": "0 0 * * 0",
+              "@monthly": "0 0 1 * *", "@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *"}
+
+
+def parse_cron(line):
+    """A crontab line ("m h dom mon dow [user] command") -> (spec as parse_calendar gives, command), or None."""
+    parts = line.split()
+    if not parts:
+        return None
+    if parts[0] in CRON_WORDS:
+        parts = CRON_WORDS[parts[0]].split() + parts[1:]
+    elif parts[0].startswith("@"):
+        return None
+    if len(parts) < 6:
+        return None
+    f = [p.replace("-", "..") for p in parts[:5]]
+    days = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
+    dow = f[4].lower()
+    for i, n in enumerate(days):
+        dow = dow.replace(n, str(i))
+    if f[2] != "*" and dow != "*":
+        return None   # cron's "day of month OR weekday": not one calendar event
+    spec = {"wd": None, "year": None, "minute": _cal_field(f[0], 0, 59), "hour": _cal_field(f[1], 0, 23),
+            "day": _cal_field(f[2], 1, 31), "month": _cal_field(f[3], 1, 12)}
+    if dow != "*":
+        d = _cal_field(dow, 0, 7)
+        spec["wd"] = frozenset((x - 1) % 7 for x in d) if d else None   # cron 0/7 = Sunday; ours 0 = Monday
+        if spec["wd"] is None:
+            return None
+    if any(spec[k] is None for k in ("minute", "hour", "day", "month")):
+        return None
+    return spec, " ".join(parts[5:])
+
+
+SCHEDULE_HORIZON_H = 26   # runs sent for the 24-hour timeline (a little extra: reports can be 30 min old)
+
+
+def schedule_info(event, tz, first=None, spec=None, now=None):
+    """What the dashboard shows for a schedule: plain words, the next runs (Proxmox's own next-run first when
+    known, the parser for the rest) and the runs in the next SCHEDULE_HORIZON_H hours. A schedule the parser
+    can't read gets only Proxmox's next-run: never a guessed time."""
+    from datetime import datetime, timezone, timedelta
+    if spec is None:
+        ev, tzname = split_calendar_tz(event)
+        spec = parse_calendar(ev)
+        if tzname:   # a zone written in the event itself (systemd timers); otherwise the host's
+            tz = zone(tzname) or tz
+    now = now or datetime.now(timezone.utc)
+    out = {"scheduleText": describe_calendar(spec), "parsed": bool(spec), "nextRuns": [first] if first else [],
+           "runs24": [], "tz": getattr(tz, "key", None)}
+    if not spec or not tz:
+        return out
+    after = datetime.fromtimestamp(first / 1000, timezone.utc) if first else now
+    more = [int(t.timestamp() * 1000) for t in calendar_next(spec, after, 8 - len(out["nextRuns"]), tz)]
+    out["nextRuns"] = (out["nextRuns"] + more)[:8]
+    end = now + timedelta(hours=SCHEDULE_HORIZON_H)
+    runs = calendar_next(spec, now - timedelta(minutes=30), 200, tz, max_days=3)
+    out["runs24"] = [int(t.timestamp() * 1000) for t in runs if t <= end]
+    return out
+
+
+def upid_start(upid):
+    """A Proxmox task id's start time (ms): UPID:node:pid:pstart:STARTTIME(hex):type:id:user:"""
+    try:
+        return int(str(upid).split(":")[4], 16) * 1000
+    except (IndexError, ValueError):
+        return None
+
+
+def keep_text(keep):
+    """prune-backups ({"keep-last": "3", ...} or "keep-last=3,keep-daily=7") -> "last 3, daily 7"."""
+    if isinstance(keep, str):
+        keep = dict(x.split("=", 1) for x in keep.split(",") if "=" in x)
+    if not isinstance(keep, dict):
+        return None
+    if str(keep.get("keep-all", "")) == "1":
+        return "keep all"
+    order = ("keep-last", "keep-hourly", "keep-daily", "keep-weekly", "keep-monthly", "keep-yearly")
+    parts = [f"{k[5:]} {keep[k]}" for k in order if keep.get(k) not in (None, "", "0", 0)]
+    return ", ".join(parts) or None
+
+
+MAKERS_PROBE = r"""
+echo "== vzdump.cron"; grep -vE '^[[:space:]]*(#|$)|^[A-Z_]+=' /etc/pve/vzdump.cron 2>/dev/null
+echo "== cron"; { crontab -l 2>/dev/null | sed 's/^/crontab:/'; for f in /etc/cron.d/*; do [ "$(readlink -f "$f")" = /etc/pve/vzdump.cron ] && continue; sed "s|^|$f:|" "$f" 2>/dev/null; done; } | grep -E 'vzdump|proxmox-backup-client' | grep -vE '^[^:]*:[[:space:]]*#'
+echo "== timers"
+for t in $(systemctl list-units --type=timer --all --plain --no-legend | awk '{print $1}'); do
+  s=$(systemctl show -p Unit --value "$t"); ex=$(systemctl show -p ExecStart --value "$s" | sed -n 's/.*argv\[\]=\([^;]*\);.*/\1/p' | head -1); p=${ex%% *}
+  if printf '%s' "$ex" | grep -qE 'vzdump|proxmox-backup-client' || { [ -f "$p" ] && [ "$(stat -c%s "$p")" -lt 200000 ] && grep -qE 'vzdump|proxmox-backup-client' "$p"; }; then
+    printf 'T\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$t" "$(systemctl show -p TimersCalendar --value "$t" | sed -n 's/.*OnCalendar=\([^;]*\);.*/\1/p' | head -1)" \
+      "$(date -d "$(systemctl show -p NextElapseUSecRealtime --value "$t")" +%s 2>/dev/null)" \
+      "$(systemctl show -p ExecMainStartTimestamp --value --timestamp=unix "$s")" "$(systemctl show -p ExecMainExitTimestamp --value --timestamp=unix "$s")" \
+      "$(systemctl show -p Result --value "$s")" "$s" "$ex"
+  fi
+done
+echo "== jobstate"; for f in /var/lib/pve-manager/jobs/vzdump-*.json; do [ -f "$f" ] && printf '%s\t%s\n' "$(basename "$f" .json)" "$(tr -d '\n' < "$f")"; done
+echo "== end"
+"""
+
+
+def parse_makers(out):
+    """MAKERS_PROBE's output -> {"cron": [(source, line)], "timers": [dict], "jobstate": {job id: upid}}."""
+    sec, res = None, {"cron": [], "timers": [], "jobstate": {}}
+    for line in out.splitlines():
+        if line.startswith("== "):
+            sec = line[3:].strip()
+            continue
+        if not line.strip():
+            continue
+        if sec == "vzdump.cron":
+            res["cron"].append(("/etc/pve/vzdump.cron", line.strip()))
+        elif sec == "cron":
+            src, _, rest = line.partition(":")
+            res["cron"].append((src, rest.strip()))
+        elif sec == "timers" and line.startswith("T\t"):
+            f = (line.split("\t") + [""] * 9)[1:9]
+            num = lambda x: int(x.lstrip("@")) * 1000 if x.lstrip("@").isdigit() else None
+            res["timers"].append({"timer": f[0], "calendar": f[1].strip(), "next": num(f[2]), "start": num(f[3]),
+                                  "end": num(f[4]), "result": f[5], "service": f[6], "command": f[7].strip()[:200]})
+        elif sec == "jobstate":
+            name, _, js = line.partition("\t")
+            try:
+                st = json.loads(js)
+            except ValueError:
+                continue
+            if name.startswith("vzdump-") and isinstance(st, dict):
+                res["jobstate"][name[len("vzdump-"):]] = st.get("upid")
+    return res
+
+
+def other_backup_makers(makers, tz, names, now=None):
+    """Backups made outside Proxmox's job list: old vzdump.cron lines, cron entries and systemd timers that run
+    vzdump or proxmox-backup-client (e.g. a host-settings backup)."""
+    out = []
+    for src, line in makers["cron"]:
+        p = parse_cron(line)
+        spec, cmd = p if p else (None, line)
+        if p and src != "crontab":   # /etc/cron.d and vzdump.cron lines have a user column
+            cmd = cmd.split(None, 1)[1] if len(cmd.split(None, 1)) > 1 else cmd
+        guests = re.findall(r"\bvzdump\s+((?:\d+[\s,]+)*\d+)", cmd)
+        vmids = sorted({int(x) for g in guests for x in re.split(r"[\s,]+", g) if x})
+        info = schedule_info(None, tz, spec=spec, now=now) if spec else {"scheduleText": None, "parsed": False,
+                                                                         "nextRuns": [], "runs24": [], "tz": getattr(tz, "key", None)}
+        out.append({"id": f"cron:{src}:{hashlib.sha1(line.encode()).hexdigest()[:6]}",
+                    "source": "vzdump.cron" if src == "/etc/pve/vzdump.cron" else "cron",
+                    "schedule": " ".join(line.split()[:5]) if p else line[:60], "command": cmd[:200], "where": src,
+                    "enabled": True, "storage": (re.search(r"--storage[ =](\S+)", cmd) or [None, None])[1],
+                    "mode": (re.search(r"--mode[ =](\S+)", cmd) or [None, None])[1],
+                    "guests": ("all" if "--all" in cmd else ",".join(map(str, vmids))) if "vzdump" in cmd else "this host's settings",
+                    "covers": vmids, "coverNames": {str(v): names.get(v) for v in vmids if names.get(v)}, **info})
+    for t in makers["timers"]:
+        ev, tzname = split_calendar_tz(t["calendar"])
+        info = schedule_info(t["calendar"], tz, first=t["next"], now=now)
+        cmd = t["command"]
+        out.append({"id": f"timer:{t['timer']}", "source": "timer", "schedule": ev or t["calendar"], "command": cmd,
+                    "where": t["timer"], "enabled": True,
+                    "guests": "this host's settings" if "vzdump" not in cmd else "see command",
+                    "covers": [], "coverNames": {},
+                    "lastRun": ({"t": t["start"], "end": t["end"] if t["end"] and t["end"] >= t["start"] else None,
+                                 "status": "OK" if t["result"] == "success" else t["result"] or None} if t["start"] else None),
+                    **info})
+    return out
+
+
 DISCOVER_EVERY_MIN = 90  # config: discover_every_min (60-120)
 
 
@@ -664,6 +919,19 @@ def discovery(s, containers, force=False, vms=()):
     return d
 
 
+def split_unfinished(items):
+    """PBS backup list -> (finished backups, {vmid: start ms} of those still being written). Proxmox lists a
+    backup in progress with no size, which it turns into 1 byte (PBSPlugin.pm: size // 1), and unverified."""
+    done, unfinished = [], {}
+    for b in items:
+        if (b.get("size") or 0) <= 1:
+            v = int(b.get("vmid") or 0)
+            unfinished[v] = max(unfinished.get(v, 0), (b.get("ctime") or 0) * 1000)
+        else:
+            done.append(b)
+    return done, unfinished
+
+
 def collect_slow(s, node, host, containers, force=False, vms=()):
     """Backups, backup jobs/tasks and snapshots: refreshed every 30 minutes. What to monitor (services, public
     hostnames, WebManager sites) comes from discovery(), which has its own schedule. VMs get backups (read-only),
@@ -676,24 +944,62 @@ def collect_slow(s, node, host, containers, force=False, vms=()):
         return slow
     ct_ids = {c["vmid"] for c in containers}
     vmids = ct_ids | {v["vmid"] for v in vms}
+    names = {c["vmid"]: c["name"] for c in containers} | {v["vmid"]: v["name"] for v in vms}
+    htz = host_zone()
+    rc, mk = ssh(MAKERS_PROBE, 120)
+    makers = parse_makers(mk) if rc == 0 else {"cron": [], "timers": [], "jobstate": {}}
+    if rc != 0:
+        log(f"backup makers probe: {mk[-200:]}")
+    try:
+        tasks_raw = ssh_json(f"pvesh get /nodes/{node}/tasks --typefilter vzdump --limit 40 --output-format json")
+    except Exception as e:
+        log(f"backup tasks: {e}")
+        tasks_raw = None
+    by_upid = {t.get("upid"): t for t in tasks_raw or []}
+    storage_keep = {}
     jobs = []
     try:
         for j in ssh_json("pvesh get /cluster/backup --output-format json"):
             if j.get("type", "vzdump") != "vzdump":
                 continue
-            jobs.append({"id": j.get("id"), "schedule": j.get("schedule"), "storage": j.get("storage"),
-                         "enabled": bool(j.get("enabled", 1)), "nextRun": (j.get("next-run") or 0) * 1000 or None,
-                         "mode": j.get("mode"), "keep": j.get("prune-backups"), "comment": j.get("comment"),
-                         "node": j.get("node"),
+            jid, nxt = j.get("id"), (j.get("next-run") or 0) * 1000 or None
+            st = j.get("storage")
+            if st and st not in storage_keep:
+                try:
+                    sc = ssh_json(f"pvesh get /storage/{shlex.quote(st)} --output-format json")
+                    storage_keep[st] = {"keep": sc.get("prune-backups"), "type": sc.get("type"), "datastore": sc.get("datastore")}
+                except Exception:
+                    storage_keep[st] = {}
+            last = None
+            upid = makers["jobstate"].get(jid)
+            if upid:
+                t = by_upid.get(upid) or {}
+                last = {"t": upid_start(upid), "end": (t.get("endtime") or 0) * 1000 or None,
+                        "status": t.get("status") or ("running" if t and not t.get("endtime") else None), "node": node}
+            covers = sorted(v for v in vmids if job_covers(j, v, node))
+            jobs.append({"id": jid, "schedule": j.get("schedule"), "storage": st,
+                         "enabled": bool(j.get("enabled", 1)), "nextRun": nxt,
+                         "mode": j.get("mode") or "snapshot", "keep": j.get("prune-backups"), "comment": j.get("comment"),
+                         "node": j.get("node"), "source": "node" if j.get("node") else "cluster",
+                         "storageKeep": (storage_keep.get(st) or {}).get("keep"),
+                         "storageType": (storage_keep.get(st) or {}).get("type"),
+                         "datastore": (storage_keep.get(st) or {}).get("datastore"),
                          "guests": ("all" + (f" except {j['exclude']}" if j.get("exclude") else "")) if j.get("all") else str(j.get("vmid", "")),
-                         "covers": sorted(v for v in vmids if job_covers(j, v, node)), "_raw": j})
+                         "all": bool(j.get("all")), "exclude": str(j.get("exclude") or ""), "vmid": str(j.get("vmid") or ""),
+                         "covers": covers, "coverNames": {str(v): names[v] for v in covers if names.get(v)},
+                         "lastRun": last, **schedule_info(j.get("schedule"), htz, first=nxt if j.get("enabled", 1) else None),
+                         "_raw": j})
     except Exception as e:
         log(f"backup jobs: {e}")
+    try:
+        jobs += other_backup_makers(makers, htz, names)
+    except Exception as e:
+        log(f"other backup makers: {e}")
     overlap = []
     try:
         from datetime import datetime, timezone
         wait = backup_wait_min()
-        overlap = update_overlaps(jobs, CFG.get("update_time"), wait, datetime.now(timezone.utc), zone(), host_zone())
+        overlap = update_overlaps(jobs, CFG.get("update_time"), wait, datetime.now(timezone.utc), zone(), htz)
         if overlap:
             key = "overlap:" + ",".join(f"{o['job']}@{o['backupAt']}" for o in overlap) + f"/{CFG.get('update_time')}"
             if cooled(s, key, 86400):
@@ -706,6 +1012,7 @@ def collect_slow(s, node, host, containers, force=False, vms=()):
                            if "backup" in str(x.get("content", "")) and x.get("enabled", 1)]
     storages = [x for x in all_backup_storages if x.get("active")]
     unreachable = [x["storage"] for x in all_backup_storages if not x.get("active")]
+    running = {}
     for st in storages:
         try:
             items = ssh_json(f"pvesh get /nodes/{node}/storage/{st['storage']}/content --content backup --output-format json", 120)
@@ -713,6 +1020,11 @@ def collect_slow(s, node, host, containers, force=False, vms=()):
             log(f"backup list {st['storage']}: {e}")
             unreachable.append(st["storage"])
             continue
+        # A backup still being written to a PBS datastore is listed without a size, which Proxmox shows as 1
+        # byte (PBSPlugin: size // 1), and of course not verified: it isn't the last backup yet.
+        if st.get("type") == "pbs":
+            items, unfinished = split_unfinished(items)
+            running.update(unfinished)
         if st.get("type") == "pbs":
             pbs.append(pbs_summary(st, items))
         for b in items:
@@ -728,14 +1040,14 @@ def collect_slow(s, node, host, containers, force=False, vms=()):
                              "verified": (b.get("verification") or {}).get("state"), "protected": bool(b.get("protected"))}
             if not e["first"] or t < e["first"]:
                 e["first"] = t
+    for v, t in running.items():
+        if v in vmids:
+            backups.setdefault(v, {"count": 0, "size": 0, "last": None, "first": None})["running"] = t
     tasks = []
-    try:
-        for t in ssh_json(f"pvesh get /nodes/{node}/tasks --typefilter vzdump --limit 40 --output-format json"):
-            tasks.append({"upid": t.get("upid"), "t": (t.get("starttime") or 0) * 1000,
-                          "end": (t.get("endtime") or 0) * 1000 or None, "status": t.get("status") or "running",
-                          "vmid": int(t["id"]) if str(t.get("id", "")).isdigit() else None})
-    except Exception as e:
-        log(f"backup tasks: {e}")
+    for t in tasks_raw or []:
+        tasks.append({"upid": t.get("upid"), "t": (t.get("starttime") or 0) * 1000,
+                      "end": (t.get("endtime") or 0) * 1000 or None, "status": t.get("status") or "running",
+                      "vmid": int(t["id"]) if str(t.get("id", "")).isdigit() else None})
     first = "seenTasks" not in s
     seen = s.setdefault("seenTasks", {})
     if first:  # don't replay history as dozens of alerts: one summary instead
@@ -776,6 +1088,7 @@ def collect_slow(s, node, host, containers, force=False, vms=()):
         stale = True
     slow = {"t": now_ms(), "jobs": jobs, "backups": {str(k): v for k, v in backups.items()}, "tasks": tasks[:40], "pbs": pbs,
             "backupStale": stale, "unreachableStorage": unreachable, "updateOverlap": overlap,
+            "tz": getattr(htz, "key", None),
             "snapshots": {str(k): v for k, v in snaps.items()},
             "services": disc["services"], "public": disc["public"], "webmanager": disc["webmanager"]}
     s["slow"] = slow
@@ -847,6 +1160,7 @@ def pbs_details(datastore):
     get("verify", "admin/verify")
     get("prune", "admin/prune")
     get("sync", "admin/sync")
+    get("dsconfig", "config/datastore")
     get("failedTasks", "nodes/localhost/tasks?errors=1&limit=15")
     if not out and not errors:
         return None
@@ -864,12 +1178,25 @@ def pbs_details(datastore):
                for g in (out.get("gc") or [])],
         "jobs": [{"type": typ, "id": j.get("id"), "store": j.get("store"), "schedule": j.get("schedule"),
                   "state": j.get("last-run-state"), "last": (j.get("last-run-endtime") or 0) * 1000 or None,
-                  "next": (j.get("next-run") or 0) * 1000 or None}
+                  "lastStart": upid_start(j.get("last-run-upid")) if j.get("last-run-upid") else None,
+                  "next": (j.get("next-run") or 0) * 1000 or None,
+                  "keep": keep_text({k: v for k, v in j.items() if str(k).startswith("keep-")})}
                  for typ in ("verify", "prune", "sync") for j in (out.get(typ) or [])],
+        "gcSchedules": {d.get("name"): d.get("gc-schedule") for d in (out.get("dsconfig") or []) if d.get("gc-schedule")},
         "failedTasks": [{"t": (x.get("starttime") or 0) * 1000, "type": x.get("worker_type"), "id": x.get("worker_id"),
                          "status": x.get("status")} for x in (out.get("failedTasks") or [])][:15],
         "errors": errors[:5],
     }
+    # The backup server's own schedules (GC, verify, prune, sync) for the Backups page's job list and timeline.
+    tz = zone()
+    for j in res["jobs"]:
+        if j.get("schedule"):
+            j.update(schedule_info(j["schedule"], tz, first=j.get("next")))
+    for g in res["gc"]:
+        sched = res["gcSchedules"].get(g.get("store"))
+        if sched:
+            g["schedule"] = sched
+            g.update(schedule_info(sched, tz, first=g.get("next")))
     return res
 
 
@@ -1453,6 +1780,7 @@ def build_report(s, host, containers, vms=None):
         "pbsHost": ({**(s.get("pbsHost") or {}), "runs": (s.get("pbsRuns") or [])[-20:],
                      "policy": (s.get("policy") or {}).get("pbs", "ask")} if pbs_owner() and s.get("pbsHost") else None),
         "schedule": {"updates": CFG.get("update_time"), "reportEvery": 300, "backupWaitMin": backup_wait_min(),
+                     "updateNext": update_next(), "tz": getattr(zone(), "key", None),
                      "backupOverlap": (s.get("slow") or {}).get("updateOverlap") or [],
                      "securityOnly": bool((s.get("policy") or {}).get("securityOnly"))},
         "policy": s.get("policy"),
