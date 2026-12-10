@@ -79,6 +79,14 @@ class NextRuns(unittest.TestCase):
         self.assertEqual([chi(t) for t in self.hl.schedule_info("mon..fri 02:00", CHI, now=self.now)["nextRuns"][:3]],
                          ["Fri 12-11 02:00", "Mon 12-14 02:00", "Tue 12-15 02:00"])
 
+    def test_host_zone_wins_over_this_machines(self):
+        # The connector (or CI runner) may be in another zone than the Proxmox host: the host's zone counts.
+        real = self.hl.zone
+        self.hl.zone = lambda name=None: real(name) if name else ZoneInfo("UTC")
+        info = self.hl.schedule_info("21:30", CHI, now=self.now)
+        self.assertEqual(info["tz"], "America/Chicago")
+        self.assertEqual(chi(info["nextRuns"][0]), "Thu 12-10 21:30")
+
     def test_unreadable_only_proxmox_next_run(self):
         first = 1_797_000_000_000
         info = self.hl.schedule_info("mon..fri 8..17,22:0/15 extra", CHI, first=first, now=self.now)

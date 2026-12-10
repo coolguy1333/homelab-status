@@ -756,7 +756,8 @@ def schedule_info(event, tz, first=None, spec=None, now=None):
     if spec is None:
         ev, tzname = split_calendar_tz(event)
         spec = parse_calendar(ev)
-        tz = zone(tzname) or tz
+        if tzname:   # a zone written in the event itself (systemd timers); otherwise the host's
+            tz = zone(tzname) or tz
     now = now or datetime.now(timezone.utc)
     out = {"scheduleText": describe_calendar(spec), "parsed": bool(spec), "nextRuns": [first] if first else [],
            "runs24": [], "tz": getattr(tz, "key", None)}
