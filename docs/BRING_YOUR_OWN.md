@@ -37,8 +37,15 @@ Install it (as root in the container, from a copy of `agent/`):
 
 ```bash
 bash install.sh <name> <proxmox-host-ip> <own-vmid> [HH:MM nightly updates] [status-site-url ...]
-bash install.sh agent1 192.168.1.10 105 04:00 https://status.example.com
+bash install.sh agent1 192.168.1.10 105 04:30 https://status.example.com
 ```
+
+The time (`HH:MM`, 24-hour, default `04:00`) is when the nightly update starts. Choose it **between your backup
+jobs' runs**, not on one: a backup locks each container while it backs it up, and a container can't be snapshotted
+or rebooted then. With backups every 2 hours on the hour (schedule `*/2:00`), use half past an even hour, e.g.
+`04:30`. If a run does find a backup going, it waits for it (see `backup_wait_min`), and the Overview's
+**Needs attention** names the update time and the backup job's start time that overlap. With two hosts, give each its
+own time (e.g. `04:30` and `05:00`).
 
 It prints the `AGENT_TOKENS` entry for the status site. Re-running it keeps the token and every setting in
 `/home/agent/agent/config.json`, and re-renders `CLAUDE.md` from it. To see what `CLAUDE.md` a config gives
@@ -98,6 +105,8 @@ optional; leave a key out and its feature (and its part of `CLAUDE.md`) is left 
 | `status_url` | The status site's address, shown with the pair that has `"status_site": true`. |
 | `exclude_vmids` | Containers the agent never updates or restarts. |
 | `keep_snapshots` | Automatic update snapshots kept per container (default 3). |
+| `update_time` | When the nightly update starts (`HH:MM`; set by `install.sh`'s fourth argument, which also writes `hl-update.timer`). Put it between backups. |
+| `backup_wait_min` | How long (minutes, default 30) the nightly update waits for a running backup: at the start of the run (any backup on the host), before each container's snapshot and before a reboot the update needs (that container's backup lock). A snapshot that still hits a lock is tried 3 more times, 60 s apart; after that the container gets security updates only, with no rollback snapshot. A reboot whose lock never clears is left for later. |
 
 ## With or without a backup server
 

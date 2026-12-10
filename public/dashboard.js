@@ -213,6 +213,11 @@ const Dash = (() => {
   }
 
   // ------------------------------------------------------------ attention items
+  // Nightly update time that falls on a backup job's start (or less than backup_wait_min after it; agent 1.24+).
+  function overlapText(host, ov) {
+    const jobs = ov.slice(0, 3).map(o => `${o.job} (${o.schedule}, starts ${o.backupAt}${o.weekday ? ` on ${o.weekday}` : ''})`).join(', ');
+    return `Nightly updates on ${host} at ${ov[0].updateTime} overlap backup job${ov.length > 1 ? 's' : ''} ${jobs}: move update_time between backups`;
+  }
   function attention(d) {
     const items = [];
     const push = (level, text, view) => items.push({ level, text, view });
@@ -233,6 +238,8 @@ const Dash = (() => {
       const warned = recent.filter(t => runState(t) === 'warn');
       if (failed.length) push('err', `${failed.length} backup run${failed.length > 1 ? 's' : ''} failed on ${hostOf(a)} in the last 24 h`, 'backups');
       if (warned.length) push('warn', `${warned.length} backup run${warned.length > 1 ? 's' : ''} on ${hostOf(a)} finished with warnings in the last 24 h`, 'backups');
+      const ov = (r.schedule && r.schedule.backupOverlap) || [];
+      if (ov.length) push('warn', overlapText(hostOf(a), ov), 'updates');
     }
     for (const it of serverProblems()) push(it.level, it.text, 'servers');
     for (const c of coreServers()) {

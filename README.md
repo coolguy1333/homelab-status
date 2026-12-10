@@ -24,7 +24,9 @@ stale for 2 days and then goes, and a tunnel hostname no agent has reported for 
 half of them at once, and not while an agent has gone quiet). Auto-added monitors follow their WebManager site's name.
 CPU use comes from Proxmox's `/cluster/resources`. These are plain
 scripts: Claude only runs when you ask it something in a chat. Each night it snapshots, risk-checks (built-in rules), updates, and health-checks every container, and rolls back if
-something broke. Only one host updates at a time, and each half of an HA pair is updated only while the other half is
+something broke. Updates and backups take turns: a run that starts while a backup is running waits for it, each
+container waits for its own backup lock before its snapshot and before a reboot (up to `backup_wait_min`, 30 min), and
+the Overview warns when a host's update time falls on a backup job's start. Only one host updates at a time, and each half of an HA pair is updated only while the other half is
 healthy, so a site with a replica never goes fully down for updates. Security updates always go in. Risky updates and anything touching the host wait for **Approve**.
 Infrastructure pages require a Cloudflare Access sign-in ([docs/CLOUDFLARE_ACCESS.md](docs/CLOUDFLARE_ACCESS.md)), or the admin
 password with `AUTH_MODE=password`. Setting it up for your own homelab (one host or two, with or without a backup server
@@ -55,9 +57,15 @@ Add this repository as a source, choose **Deploy as an app**, then set the varia
 Then point each agent at the site (on each connector, as root):
 
 ```bash
-bash /root/hl-agent-src/install.sh connector1 192.168.10.23 200 04:00 https://status.example.com   # on connector1
-bash /root/hl-agent-src/install.sh connector2 192.168.10.81 203 04:30 https://status.example.com   # on connector2
+bash /root/hl-agent-src/install.sh connector1 192.168.10.23 200 04:30 https://status.example.com   # on connector1
+bash /root/hl-agent-src/install.sh connector2 192.168.10.81 203 05:00 https://status.example.com   # on connector2
 ```
+
+The fourth argument is the nightly update time (`HH:MM`, default `04:00`). Put it **between backups**, not on a
+backup job's start: with backups every 2 hours on the hour (`*/2:00`), use half past an even hour (`04:30`) or an
+odd hour (`05:00`). A run that does meet a backup waits for it (`backup_wait_min` in `config.json`, default 30 min),
+and the Overview shows a warning naming both times. Each host gets its own time so they don't queue on the update
+lease.
 
 You can list several URLs (for example the app on WebManager and on WebManager2). The agent reports to all of them.
 
