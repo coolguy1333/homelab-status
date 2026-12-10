@@ -1390,6 +1390,7 @@ const Dash = (() => {
     const servers = pbsServers();
     const offline = [...new Set(agents().flatMap(a => (a.report && a.report.backups && a.report.backups.unreachableStorage) || []))];
     return `${pageHead('Backups', 'Proxmox backup jobs, what each container and VM has on the backup storage, and recent runs. Agent snapshots clean themselves up: update snapshots keep the newest 2, fix snapshots go after 7 days, dashboard snapshots after 30. Snapshots you make in Proxmox are never touched.')}
+      ${managedLine()}
       ${offline.length ? `<div class="card attention"><ul class="att-list"><li class="att err"><span class="att-ico">●</span><span>Backup storage ${esc(offline.join(', '))} is unreachable right now. Backups can't run, and the figures below are the last known ones.</span></li></ul></div>` : ''}
       ${kpis}
       ${servers.length ? `<div class="hosts">${servers.map(pbsCard).join('')}</div>` : ''}
@@ -1404,7 +1405,8 @@ const Dash = (() => {
         <thead><tr><th>Job</th><th>Schedule</th><th>Next runs</th><th>Guests</th><th>Mode</th><th>Storage</th><th>Retention</th><th>Last run took</th></tr></thead>
         <tbody>${jobRows || '<tr><td colspan="8" class="muted">No backup jobs found.</td></tr>'}</tbody></table></div></div>
       <h3 class="sec-title">Recent runs</h3>
-      <div class="card pad">${taskRows ? `<ul class="events">${taskRows}</ul>` : '<p class="muted">No backup runs reported yet.</p>'}</div>`;
+      <div class="card pad">${taskRows ? `<ul class="events">${taskRows}</ul>` : '<p class="muted">No backup runs reported yet.</p>'}</div>
+      ${planCard()}`;
   }
 
   // ------------------------------------------------------------ backup schedules (the server's backupView)
@@ -1457,6 +1459,85 @@ const Dash = (() => {
       <td>${esc(j.mode || '—')}</td><td>${esc(j.storage || '—')}</td>
       <td>${j.retention ? `${esc(j.retention.text)}${j.retention.from && j.retention.from !== 'job' ? `<div class="muted small">from ${esc(j.retention.from)}</div>` : ''}` : '—'}</td>
       <td>${lr || '—'}</td></tr>`;
+  }
+
+  // ------------------------------------------------------------ Backups > Plan (Homelab Status runs the backups)
+  // The draft lives here, not in the inputs, so the page's regular re-render can't undo what you are typing.
+  const bplan = () => (st.data && st.data.backupPlan) || null;
+  let planDraft = null, planDraftRev = -1, planDirty = false;
+  function draftPlan() {
+    const bp = bplan();
+    if (!bp) return null;
+    if (!planDraft || (!planDirty && planDraftRev !== bp.rev)) {
+      planDraft = JSON.parse(JSON.stringify(bp.plan || {}));
+      planDraft.guests ||= { all: true, exclude: [] };
+      planDraft.frequency ||= { kind: 'every', hours: 2, minute: 0 };
+      planDraftRev = bp.rev;
+      planDirty = false;
+    }
+    return planDraft;
+  }
+  function managedLine() {
+    const bp = bplan();
+    if (!bp) return '';
+    const status = bp.status || {};
+    if (bp.enabled) return `<p class="ro-note"><b>Backups are run by Homelab Status</b> (the backup plan, on since ${esc(ago(bp.enabledAt || bp.at))})${(status.managed || []).length ? `: jobs ${esc(status.managed.join(', '))}` : ''}${(status.replaced || []).length ? `; your jobs ${esc(status.replaced.join(', '))} are disabled until the plan is turned off` : ''}.</p>`;
+    return `<p class="ro-note"><b>Backups are run by your own Proxmox backup jobs.</b> The backup plan is off${state.data && state.data.canControl ? ' (<a href="#backups" data-plan-jump>Plan</a>, at the bottom of this page)' : ''}.</p>`;
+  }
+  function planCard() {
+    const bp = bplan();
+    if (!bp || !(state.data && state.data.canControl)) return '';
+    const d = draftPlan();
+    const status = bp.status || {};
+    const src = k => (bp.sources && bp.sources[k]) ? `<div class="muted small plan-src">${esc(bp.sources[k])}</div>` : '';
+    const g = d.guests || {};
+    const inPlan = v => (g.all ? !(g.exclude || []).includes(v) : (g.vmids || []).includes(v));
+    const f = d.frequency || {};
+    const r = d.retention || {};
+    const pending = bp.saved && status.owner && status.planRev !== bp.rev ? 'sending the plan to the agent…'
+      : bp.saved && bp.enabled && status.appliedRev !== bp.rev ? 'the agent is setting up the jobs (within 5 minutes)…' : '';
+    const pv = status.preview;
+    const preview = pv && pv.jobs ? `<div class="plan-preview"><b>${bp.enabled ? 'In Proxmox now' : 'Turn on will'}:</b>
+      <ul>${pv.jobs.map(j => `<li>${bp.enabled ? 'job' : 'create job'} <code>${esc(j.id)}</code>: ${esc(j.scheduleText || j.schedule)} <span class="muted">(<code>${esc(j.schedule)}</code>)</span> to ${esc(j.storage)}, ${esc(j.mode)}, ${j.all ? `all guests${j.exclude ? ` except ${esc(j.exclude)}` : ''}` : `guests ${esc(j.vmid)}`}</li>`).join('')}
+      ${bp.enabled ? '' : (pv.wouldReplace || []).length ? `<li>disable (not delete) your job${pv.wouldReplace.length > 1 ? 's' : ''} ${esc(pv.wouldReplace.join(', '))}; Turn off enables ${pv.wouldReplace.length > 1 ? 'them' : 'it'} again</li>` : '<li>disable none of your jobs (none is fully covered by the plan)</li>'}</ul>
+      ${(pv.notes || []).map(n => `<div class="muted small">${esc(n)}</div>`).join('')}
+      ${bp.saved && pv.rev !== bp.rev ? '<div class="muted small">(preview of the saved plan before your last change: it updates within 5 minutes)</div>' : ''}</div>` : '';
+    const drift = Object.entries(status.drift || {}).map(([id, x]) => `<li class="att warn"><span class="att-ico">▲</span><span>Job <code>${esc(id)}</code> was changed in Proxmox: ${Object.entries(x.changed || {}).map(([k, [live, plan]]) => `${esc(k)} is <code>${esc(live ?? '—')}</code> (plan: <code>${esc(plan ?? '—')}</code>)`).join('; ')}. It is left as it is.
+      <button class="btn small" data-plan-act="overwrite" data-job="${esc(id)}">Overwrite with the plan</button></span></li>`).join('');
+    const guestRows = (bp.guests || []).map(x => `<label class="plan-guest"><input type="checkbox" data-pf="guest" data-vmid="${x.vmid}" ${inPlan(x.vmid) ? 'checked' : ''}> ${esc(x.name || x.vmid)} <span class="muted">${x.vmid} · ${esc(x.host)}</span>${x.type === 'vm' ? '<span class="vm-tag">VM</span>' : ''}</label>`).join('');
+    const num = (k, label) => `<label class="plan-keep">${label} <input type="number" min="0" max="10000" data-pf="keep" data-k="${k}" value="${r[k] ?? ''}" ${d.retention ? '' : 'disabled'}></label>`;
+    return `<div class="card pad plan-card" id="backup-plan">
+      <div class="att-head"><h3>Plan: let Homelab Status run the backups</h3><span class="pill ${bp.enabled ? 'on' : ''}">${bp.enabled ? 'On' : 'Off'}</span></div>
+      <p class="muted small">Off by default: nothing changes until you press <b>Turn on</b>. Then the agent that manages the backup server creates Proxmox backup jobs from this plan (marked "managed by homelab-status") and disables, never deletes, the jobs of yours it replaces. <b>Turn off</b> enables exactly those again and removes only its own jobs. ${bp.saved ? '' : 'Prefilled from your current backup jobs: check it and <b>Save</b>.'}</p>
+      ${status.error ? `<ul class="att-list"><li class="att err"><span class="att-ico">●</span><span>${esc(status.error)}</span></li></ul>` : ''}
+      ${drift ? `<ul class="att-list">${drift}</ul>` : ''}
+      ${!bp.owner ? '<p class="pct-warn small">No agent manages a backup server (pbs_updates) yet, so nobody would create the jobs.</p>' : ''}
+      <div class="plan-grid">
+        <div class="plan-f"><div class="plan-k">Guests</div>
+          <label><input type="radio" name="pg" data-pf="all" value="1" ${g.all ? 'checked' : ''}> All guests, VMs included (new ones too)</label>
+          <label><input type="radio" name="pg" data-pf="all" value="0" ${g.all ? '' : 'checked'}> Only the ones ticked</label>
+          <details class="plan-guests" data-key="plan-guests" ${st.open.has('plan-guests') ? 'open' : ''}><summary>${(bp.guests || []).filter(x => inPlan(x.vmid)).length} of ${(bp.guests || []).length} ticked</summary>${guestRows}</details>${src('guests')}</div>
+        <div class="plan-f"><div class="plan-k">Storage</div>
+          <select data-pf="storage">${[...new Set([...(bp.storages || []), d.storage].filter(Boolean))].map(x => `<option ${x === d.storage ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>${src('storage')}</div>
+        <div class="plan-f"><div class="plan-k">How often</div>
+          <label><input type="radio" name="pfk" data-pf="kind" value="every" ${f.kind !== 'times' ? 'checked' : ''}> Every <select data-pf="hours" ${f.kind === 'times' ? 'disabled' : ''}>${[1, 2, 3, 4, 6, 8, 12, 24].map(h => `<option value="${h}" ${Number(f.hours) === h ? 'selected' : ''}>${h}</option>`).join('')}</select> hours at minute <input type="number" min="0" max="59" data-pf="minute" value="${f.minute ?? 0}" class="plan-min" ${f.kind === 'times' ? 'disabled' : ''}></label>
+          <label><input type="radio" name="pfk" data-pf="kind" value="times" ${f.kind === 'times' ? 'checked' : ''}> At fixed times <input type="text" data-pf="times" placeholder="01:00, 13:00" value="${esc((f.times || []).join(', '))}" ${f.kind === 'times' ? '' : 'disabled'}></label>
+          <div class="muted small">Runs that would meet a host's nightly update (${esc(Object.entries(bp.updateTimes || {}).map(([h, t]) => `${h} ${t}`).join(', ') || 'none known')}) are left out.</div>${src('frequency')}</div>
+        <div class="plan-f"><div class="plan-k">Mode</div>
+          <select data-pf="mode">${['snapshot', 'suspend', 'stop'].map(m => `<option ${m === d.mode ? 'selected' : ''}>${m}</option>`).join('')}</select>${src('mode')}</div>
+        <div class="plan-f"><div class="plan-k">Retention</div>
+          <label><input type="checkbox" data-pf="keepoff" ${d.retention ? '' : 'checked'}> Leave it to the storage / backup server's prune job</label>
+          <div>${num('keepLast', 'last')}${num('keepDaily', 'daily')}${num('keepWeekly', 'weekly')}${num('keepMonthly', 'monthly')}</div>${src('retention')}</div>
+        <div class="plan-f"><div class="plan-k">Before updates</div>
+          <label><input type="checkbox" data-pf="pre" ${d.preUpdateBackup !== false ? 'checked' : ''}> Back up a container right before its nightly update (skipped if it was backed up in the last 2 hours)</label>${src('preUpdateBackup')}</div>
+      </div>
+      ${preview}
+      <div class="plan-actions">
+        <button class="btn primary" data-plan-act="save" ${planDirty || !bp.saved ? '' : 'disabled'}>${bp.saved ? 'Save changes' : 'Save plan'}</button>
+        ${bp.enabled ? '<button class="btn danger" data-plan-act="off">Turn off</button>'
+          : `<button class="btn" data-plan-act="on" ${bp.saved && !planDirty && bp.owner ? '' : 'disabled'} title="${bp.saved ? planDirty ? 'Save your changes first' : '' : 'Save the plan first'}">Turn on</button>`}
+        ${pending ? `<span class="muted small">${esc(pending)}</span>` : bp.saved ? `<span class="muted small">Saved ${esc(ago(bp.at))} by ${esc(bp.by || '')}</span>` : ''}
+      </div></div>`;
   }
 
   // ------------------------------------------------------------ Uptime: internal services
@@ -2063,8 +2144,39 @@ const Dash = (() => {
     ta.style.height = `${Math.min(ta.scrollHeight + 2, 220)}px`;
   }
 
+  function planInput(t) {
+    const d = draftPlan();
+    if (!d) return false;
+    const k = t.dataset.pf;
+    const g = d.guests;
+    if (k === 'all') {
+      const ticked = (bplan().guests || []).map(x => x.vmid).filter(v => (g.all ? !(g.exclude || []).includes(v) : (g.vmids || []).includes(v)));
+      const all = (bplan().guests || []).map(x => x.vmid);
+      d.guests = t.value === '1' ? { all: true, exclude: all.filter(v => !ticked.includes(v)) } : { all: false, vmids: ticked };
+    } else if (k === 'guest') {
+      const v = Number(t.dataset.vmid);
+      if (g.all) g.exclude = t.checked ? (g.exclude || []).filter(x => x !== v) : [...new Set([...(g.exclude || []), v])];
+      else g.vmids = t.checked ? [...new Set([...(g.vmids || []), v])] : (g.vmids || []).filter(x => x !== v);
+    } else if (k === 'storage' || k === 'mode') d[k] = t.value;
+    else if (k === 'kind') d.frequency = t.value === 'times' ? { kind: 'times', times: d.frequency.times || ['01:00'] } : { kind: 'every', hours: d.frequency.hours || 2, minute: d.frequency.minute || 0 };
+    else if (k === 'hours') d.frequency.hours = Number(t.value);
+    else if (k === 'minute') d.frequency.minute = t.value === '' ? 0 : Number(t.value);
+    else if (k === 'times') d.frequency.times = t.value.split(/[\s,]+/).filter(Boolean);
+    else if (k === 'keepoff') d.retention = t.checked ? null : (d.retention || { keepLast: 12, keepDaily: 14, keepWeekly: 8, keepMonthly: 6 });
+    else if (k === 'keep') { d.retention ||= {}; if (t.value === '') delete d.retention[t.dataset.k]; else d.retention[t.dataset.k] = Number(t.value); }
+    else if (k === 'pre') d.preUpdateBackup = t.checked;
+    else return false;
+    planDirty = true;
+    return true;
+  }
+  document.addEventListener('change', e => {
+    const t = e.target;
+    if (t.matches && t.matches('[data-pf]') && !['minute', 'times', 'keep'].includes(t.dataset.pf) && planInput(t)) rerender();
+  });
+
   document.addEventListener('input', e => {
     const t = e.target;
+    if (t.matches && t.matches('[data-pf]') && ['minute', 'times', 'keep'].includes(t.dataset.pf)) { if (planInput(t)) rerender(); return; }
     if (t.matches && t.matches('[data-filter-input]')) { st.filters[t.dataset.filterInput] = t.value; rerender(); return; }
     if (t.matches && t.matches('[data-askq]')) { st.askQ = t.value; rerender(); return; }
     if (t.matches && t.matches('[data-logq]')) { st.logf.q = t.value; rerender(); return; }
@@ -2116,6 +2228,33 @@ const Dash = (() => {
   const ACT_OK = { update: 'Update', 'update-security': 'Install', 'update-all': 'Run now', 'update-all-security': 'Install', 'pbs-update-all': 'Update', 'pbs-update-security': 'Install', shutdown: 'Shut down', reboot: 'Reboot' };
 
   document.addEventListener('click', async e => {
+    if (e.target.closest('[data-plan-jump]')) { e.preventDefault(); const c = document.getElementById('backup-plan'); if (c) c.scrollIntoView({ behavior: 'smooth' }); return; }
+    const pa = e.target.closest('[data-plan-act]');
+    if (pa) {
+      const act = pa.dataset.planAct;
+      try {
+        if (act === 'save') {
+          st.data.backupPlan = await api('api/backup-plan', { method: 'PUT', body: { plan: draftPlan() } });
+          planDirty = false; planDraft = null;
+          toast('Backup plan saved' + (st.data.backupPlan.enabled ? ': the agent applies it within 5 minutes' : ' (it is off: nothing changes until you turn it on)'));
+        } else if (act === 'on' || act === 'off') {
+          const pv = (bplan().status || {}).preview || {};
+          const ok = await uiConfirm(act === 'on' ? 'Let Homelab Status run the backups?' : 'Turn the backup plan off?',
+            act === 'on' ? `The agent that manages the backup server creates ${(pv.jobs || []).map(j => j.id).join(', ') || 'the managed jobs'} and then disables (not deletes) ${(pv.wouldReplace || []).join(', ') || 'none of your jobs'}. Turn off undoes exactly that.`
+              : 'Your disabled jobs are enabled again first, then the managed jobs are removed. Jobs it did not create are never touched.',
+            { ok: act === 'on' ? 'Turn on' : 'Turn off', danger: act === 'off' });
+          if (!ok) return;
+          st.data.backupPlan = await api('api/backup-plan/state', { method: 'POST', body: { enabled: act === 'on' } });
+          toast(act === 'on' ? 'Backup plan on: the agent sets up the jobs within 5 minutes' : 'Backup plan off: your jobs come back within 5 minutes');
+        } else if (act === 'overwrite') {
+          if (!await uiConfirm(`Overwrite ${pa.dataset.job} with the plan?`, 'The changes made to it in Proxmox are replaced by the plan\'s settings.', { ok: 'Overwrite', danger: true })) return;
+          st.data.backupPlan = await api('api/backup-plan/overwrite', { method: 'POST', body: { job: pa.dataset.job } });
+          toast('The agent puts the plan back on that job within 5 minutes');
+        }
+        rerender();
+      } catch (err) { toast(err.message, true); }
+      return;
+    }
     const seg = e.target.closest('.seg button');
     if (seg) {
       const wrap = seg.closest('.seg');

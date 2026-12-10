@@ -115,6 +115,14 @@ optional; leave a key out and its feature (and its part of `CLAUDE.md`) is left 
 - **With:** set `pbs.server` (and a read-only API token for the details). For its package updates, give one agent
   root SSH to it and `"pbs_updates": true`.
 
+## Backup plan
+
+Off by default. If you turn it on (Backups > Plan), the agent with `pbs_updates` on creates and owns the backup
+jobs (`pvesh create /cluster/backup`, comment "managed by homelab-status") and disables the jobs of yours they
+replace; Turn off puts yours back. Its runs skip each host's `update_time`. Without a backup-server agent, the
+card says nobody would create the jobs. The pre-update backup (each agent, before a container's snapshot) uses
+the plan's storage and mode; it needs nothing in `config.json`.
+
 ## With or without HA
 
 - **Without:** run one status site (Docker, systemd via `deploy/install.sh`, or as a WebManager app) and leave
