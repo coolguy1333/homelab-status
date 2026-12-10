@@ -631,6 +631,285 @@ def overlap_text(node, ov, wait_min):
             f"Move update_time between backups (for */2:00 backups, half past an even hour).")
 
 
+# ------------------------------------------------------------------ backup plan (Backups > Plan on the dashboard)
+# Off until the owner turns it on. Then the agent that manages the backup server (pbs_owner) creates Proxmox
+# backup jobs "hls-backup-N" from the plan (comment MANAGED_COMMENT), disables (never deletes) the jobs they
+# replace and records them; Turn off re-enables exactly those and removes only the managed jobs. A job is only
+# ever changed or removed when it carries the comment AND this agent recorded creating it. Every agent uses the
+# plan for "back up a container right before its nightly update".
+MANAGED_COMMENT = "managed by homelab-status"
+MANAGED_ID = "hls-backup-{}"
+UPDATE_WINDOW_MIN = 60    # a run starting less than this after a host's update time would meet its update
+SLOT_MAX_MIN = 120        # a run more than this before an update is done by then
+JOB_KEYS = ("schedule", "storage", "mode", "comment", "enabled", "all", "exclude", "vmid", "prune-backups",
+            "notification-mode", "notes-template")
+KEEP_PLAN = (("keepLast", "keep-last"), ("keepHourly", "keep-hourly"), ("keepDaily", "keep-daily"),
+             ("keepWeekly", "keep-weekly"), ("keepMonthly", "keep-monthly"), ("keepYearly", "keep-yearly"))
+
+
+def _hm(t):
+    h, m = str(t).split(":")
+    return int(h) * 60 + int(m)
+
+
+def _fmt_hm(x):
+    return f"{x // 60:02d}:{x % 60:02d}"
+
+
+def plan_covers(plan, guests):
+    """The vmids the plan backs up, of `guests` (all guests in the cluster)."""
+    g = plan.get("guests") or {}
+    if g.get("all"):
+        return {v for v in guests if v not in set(g.get("exclude") or [])}
+    return {v for v in guests if v in set(g.get("vmids") or [])}
+
+
+def plan_jobs(plan, update_times, guests):
+    """The Proxmox jobs a plan means: [{"id", "fields"}], plus notes for the dashboard.
+    update_times: {host: "HH:MM"}. A run is left out when a host's nightly update falls in its slot (from its
+    start up to the next start, at most SLOT_MAX_MIN) or starts less than UPDATE_WINDOW_MIN after an update,
+    so for every 2 hours on the hour and updates at 04:30 / 05:00 the 04:00 run is skipped. If that would leave
+    no runs at all, none are skipped (and a note says so)."""
+    notes = []
+    f = plan.get("frequency") or {}
+    if f.get("kind") == "times":
+        starts = sorted({_hm(t) for t in f.get("times") or []})
+        slot = UPDATE_WINDOW_MIN
+    else:
+        hours, minute = int(f.get("hours") or 24), int(f.get("minute") or 0)
+        starts = [h * 60 + minute for h in range(0, 24, hours)]
+        slot = min(hours * 60, SLOT_MAX_MIN)
+    skip = {}
+    for host, ut in sorted((update_times or {}).items()):
+        try:
+            u = _hm(ut)
+        except (ValueError, AttributeError):
+            continue
+        for st in starts:
+            if (u - st) % 1440 < slot or (st - u) % 1440 < UPDATE_WINDOW_MIN:
+                skip.setdefault(st, []).append(f"{host} updates at {ut}")
+    keep = [x for x in starts if x not in skip]
+    if not keep:
+        notes.append("Every run of the plan falls in a nightly update window, so none are skipped: choose other times.")
+        keep, skip = starts, {}
+    for st, why in sorted(skip.items()):
+        notes.append(f"No run at {_fmt_hm(st)}: {', '.join(why)}.")
+    covered = plan_covers(plan, guests)
+    if not covered:
+        return [], notes + ["The plan covers no guest that exists now."]
+    base = {"storage": plan.get("storage"), "mode": plan.get("mode") or "snapshot", "comment": MANAGED_COMMENT,
+            "enabled": "1", "notes-template": "{{guestname}}"}
+    g = plan.get("guests") or {}
+    if g.get("all"):
+        base["all"] = "1"
+        ex = sorted(set(g.get("exclude") or []) & set(guests))
+        if ex:
+            base["exclude"] = ",".join(map(str, ex))
+    else:
+        base["vmid"] = ",".join(map(str, sorted(covered)))
+    ret = plan.get("retention") or {}
+    pb = ",".join(f"{pk}={int(ret[k])}" for k, pk in KEEP_PLAN if ret.get(k))
+    if pb:
+        base["prune-backups"] = pb
+    if plan.get("notificationMode"):
+        base["notification-mode"] = plan["notificationMode"]
+    by_min = {}
+    for x in keep:
+        by_min.setdefault(x % 60, []).append(x // 60)
+    jobs = []
+    for i, (m, hrs) in enumerate(sorted(by_min.items()), 1):
+        k = _step(hrs, 24) if len(hrs) > 1 else None
+        sched = f"*/{k}:{m:02d}" if k and hrs[0] == 0 else f"{','.join(map(str, sorted(hrs)))}:{m:02d}"
+        jobs.append({"id": MANAGED_ID.format(i), "fields": dict(base, schedule=sched)})
+    return jobs, notes
+
+
+def norm_job(j):
+    """The fields of a Proxmox backup job that the plan sets, as strings (to spot hand edits)."""
+    out = {}
+    for k in JOB_KEYS:
+        v = j.get(k)
+        if k == "prune-backups" and isinstance(v, dict):
+            v = ",".join(f"{pk}={v[pk]}" for _, pk in KEEP_PLAN if v.get(pk) not in (None, "", 0, "0"))
+        if k == "enabled":
+            v = "1" if v in (None, 1, "1", True) else "0"
+        if k == "all":
+            v = "1" if v in (1, "1", True) else None
+        if v not in (None, ""):
+            out[k] = str(v)
+    return out
+
+
+def job_cover_set(j, guests):
+    """{vmid: node} guests -> the vmids a Proxmox job backs up (enabled or not)."""
+    on = {v for v, n in guests.items() if not j.get("node") or j["node"] == n}
+    if j.get("all"):
+        return on - {int(x) for x in str(j.get("exclude") or "").split(",") if x.strip().isdigit()}
+    return {int(x) for x in str(j.get("vmid") or "").split(",") if x.strip().isdigit()} & set(guests)
+
+
+def pvesh_job_args(fields):
+    return " ".join(f"--{k} {shlex.quote(str(v))}" for k, v in sorted(fields.items()))
+
+
+def apply_backup_plan(s, bp, jobs, guests, run):
+    """Bring Proxmox's backup jobs in line with the plan (only on the agent that manages the backup server).
+    s: agent state; bp: the dashboard's plan message; jobs: `pvesh get /cluster/backup`; guests: {vmid: node} of
+    the cluster; run(cmd) -> (rc, out) on the host. Returns what it did (for the log)."""
+    mb = s.setdefault("managedBackups", {})
+    managed, replaced, drift = mb.setdefault("managed", {}), mb.setdefault("replaced", []), mb.setdefault("drift", {})
+    mb.pop("error", None)
+    done = []
+    jobs = [j for j in jobs if j.get("type", "vzdump") == "vzdump"]
+    by_id = {j.get("id"): j for j in jobs}
+    for jid in list(managed):
+        if jid not in by_id:
+            event("warn", f"Backup job {jid} (managed by Homelab Status) was deleted in Proxmox", s)
+            managed.pop(jid)
+            drift.pop(jid, None)
+    ours = {jid for jid in managed if by_id[jid].get("comment") == MANAGED_COMMENT}
+    for jid in set(managed) - ours:
+        mb["error"] = (f"Job {jid} no longer says \"{MANAGED_COMMENT}\" in Proxmox, so Homelab Status leaves it alone "
+                       "(put the comment back to let it manage it again).")
+
+    def do(cmd, what):
+        rc, out = run(cmd)
+        if rc != 0:
+            mb["error"] = f"{what} failed: {out[-200:]}"
+            event("error", f"Backup plan: {what} failed: {out[-200:]}", s)
+            return False
+        done.append(what)
+        return True
+
+    plan = (bp or {}).get("plan") or {}
+    if bp and bp.get("enabled") and plan:
+        desired, notes = plan_jobs(plan, bp.get("updateTimes") or {}, guests)
+        mb["notes"] = notes
+        if not desired:
+            mb["error"] = "; ".join(notes)
+            return done
+        for d in desired:
+            jid, f = d["id"], d["fields"]
+            if jid in by_id and jid not in ours:
+                mb["error"] = f"A backup job named {jid} exists that Homelab Status did not create: it won't touch it."
+                continue
+            if jid not in by_id:
+                if do(f"pvesh create /cluster/backup --id {shlex.quote(jid)} {pvesh_job_args(f)}", f"creating backup job {jid}"):
+                    managed[jid] = f
+                    event("info", f"Backup plan: created backup job {jid} ({f['schedule']} to {f['storage']})", s)
+                continue
+            live, rec = norm_job(by_id[jid]), norm_job(managed[jid])
+            if live != rec:
+                if jid not in drift:
+                    drift[jid] = {"t": now_ms(), "changed": {k: [live.get(k), rec.get(k)] for k in set(live) | set(rec)
+                                                             if live.get(k) != rec.get(k)}}
+                    event("warn", f"Backup job {jid} (managed by Homelab Status) was changed in Proxmox; it is left as it "
+                                  "is until you choose to overwrite it on the Backups page", s)
+                if (bp.get("overwrite") or {}).get(jid, 0) <= drift[jid]["t"]:
+                    continue
+                if do(f"pvesh set /cluster/backup/{shlex.quote(jid)} {pvesh_job_args(f)}", f"overwriting backup job {jid}"):
+                    managed[jid] = f
+                    drift.pop(jid, None)
+                    event("info", f"Backup plan: put the plan back on backup job {jid}", s)
+                continue
+            drift.pop(jid, None)
+            if norm_job(f) != rec:
+                deletes = [k for k in rec if k not in f]
+                if do(f"pvesh set /cluster/backup/{shlex.quote(jid)} {pvesh_job_args(f)}"
+                      + (f" --delete {shlex.quote(','.join(deletes))}" if deletes else ""), f"updating backup job {jid}"):
+                    managed[jid] = f
+                    event("info", f"Backup plan: updated backup job {jid} ({f['schedule']} to {f['storage']})", s)
+        for jid in sorted(ours - {d["id"] for d in desired}):
+            if do(f"pvesh delete /cluster/backup/{shlex.quote(jid)}", f"removing backup job {jid}"):
+                managed.pop(jid, None)
+                drift.pop(jid, None)
+        # Only once the plan's jobs exist: disable the hand-made jobs they replace (all their guests are in the plan).
+        if all(d["id"] in managed for d in desired):
+            covered = plan_covers(plan, set(guests))
+            for j in jobs:
+                jid = j.get("id")
+                if jid in managed or j.get("comment") == MANAGED_COMMENT or jid in replaced or not j.get("enabled", 1):
+                    continue
+                cov = job_cover_set(j, guests)
+                if cov and cov <= covered and do(f"pvesh set /cluster/backup/{shlex.quote(jid)} --enabled 0",
+                                                 f"disabling backup job {jid}"):
+                    replaced.append(jid)
+                    event("info", f"Backup plan: disabled your backup job {jid} (the plan covers its guests); "
+                                  "turning the plan off enables it again", s)
+    elif bp and not bp.get("enabled") and (managed or replaced):
+        # Turned off: your jobs back on first, then the managed ones go.
+        for jid in list(replaced):
+            j = by_id.get(jid)
+            if j is None:
+                event("warn", f"Backup plan off: your backup job {jid} no longer exists, so it can't be enabled again", s)
+                replaced.remove(jid)
+                continue
+            if j.get("enabled", 1) in (0, "0", False):
+                if not do(f"pvesh set /cluster/backup/{shlex.quote(jid)} --enabled 1", f"enabling backup job {jid}"):
+                    return done
+            replaced.remove(jid)
+            event("info", f"Backup plan off: enabled your backup job {jid} again", s)
+        for jid in sorted(ours):
+            if do(f"pvesh delete /cluster/backup/{shlex.quote(jid)}", f"removing backup job {jid}"):
+                managed.pop(jid, None)
+                event("info", f"Backup plan off: removed backup job {jid}", s)
+        drift.clear()
+    mb["appliedRev"] = (bp or {}).get("rev")
+    mb["at"] = now_ms()
+    return done
+
+
+def manage_backups(s):
+    """The backup plan on the agent that manages the backup server: apply it (on, or being turned off) and keep
+    a preview of what it does for the dashboard. Nothing at all happens while no plan was ever saved."""
+    if not pbs_owner():
+        return
+    bp = s.get("backupPlan")
+    mb = s.get("managedBackups") or {}
+    if not bp and not mb.get("managed") and not mb.get("replaced"):
+        return
+    active = bp and (bp.get("enabled") or mb.get("managed") or mb.get("replaced"))
+    prev = mb.get("preview") or {}
+    if not active and prev.get("rev") == (bp or {}).get("rev") and now_ms() - prev.get("t", 0) < 30 * 60e3:
+        return   # off: refresh the preview when the plan changes or every 30 min
+    jobs = ssh_json("pvesh get /cluster/backup --output-format json")
+    guests = {int(r["vmid"]): r.get("node") for r in ssh_json("pvesh get /cluster/resources --type vm --output-format json")
+              if not r.get("template") and str(r.get("vmid", "")).isdigit()}
+    if active:
+        if apply_backup_plan(s, bp, jobs, guests, lambda c: ssh(c, 120)):
+            jobs = ssh_json("pvesh get /cluster/backup --output-format json")
+            (s.get("slow") or {})["t"] = 0   # show the new jobs on the next report
+    mb = s.setdefault("managedBackups", {})
+    pv = plan_preview(bp, jobs, guests, mb) or {}
+    mb["preview"] = {**pv, "rev": (bp or {}).get("rev"), "t": now_ms()}
+
+
+def managed_report(s):
+    mb = s.get("managedBackups") or {}
+    bp = s.get("backupPlan") or {}
+    if not pbs_owner():
+        return {"owner": False}
+    return {"owner": True, "enabled": bool(bp.get("enabled")), "planRev": bp.get("rev"), "appliedRev": mb.get("appliedRev"),
+            "managed": sorted(mb.get("managed") or {}), "replaced": list(mb.get("replaced") or []),
+            "drift": mb.get("drift") or {}, "error": mb.get("error"), "notes": mb.get("notes") or [],
+            "preview": mb.get("preview"), "at": mb.get("at")}
+
+
+def plan_preview(bp, jobs, guests, mb):
+    """What Turn on would do (or does): the managed jobs, the runs left out, and the jobs it replaces."""
+    plan = (bp or {}).get("plan") or {}
+    if not plan:
+        return None
+    desired, notes = plan_jobs(plan, (bp or {}).get("updateTimes") or {}, guests)
+    covered = plan_covers(plan, set(guests))
+    would = [j.get("id") for j in jobs if j.get("type", "vzdump") == "vzdump" and j.get("comment") != MANAGED_COMMENT
+             and j.get("enabled", 1) and j.get("id") not in (mb.get("managed") or {})
+             and job_cover_set(j, guests) and job_cover_set(j, guests) <= covered]
+    return {"jobs": [{"id": d["id"], **d["fields"],
+                      "scheduleText": describe_calendar(parse_calendar(d["fields"]["schedule"]))} for d in desired],
+            "notes": notes, "wouldReplace": would, "covers": len(covered)}
+
+
 def split_calendar_tz(event):
     """systemd timers may end their calendar with a time zone ("*-*-* 01:15:00 America/Chicago"):
     (event without it, zone name or None)."""
@@ -692,6 +971,14 @@ def describe_calendar(spec):
             when = "at " + ", ".join(f"{h:02d}:{m:02d}" for h in hours)
         else:
             when = None
+            for k in (2, 3, 4, 6, 1):   # a regular schedule with a few runs left out ("..., except 04:00")
+                full = list(range(hours[0] % k, 24, k))
+                missing = [h for h in full if h not in hours]
+                if set(hours) <= set(full) and 0 < len(missing) <= 3:
+                    base = ("every hour" if k == 1 else f"every {k} hours") + (
+                        ", on the hour" if m == 0 and full[0] == 0 else f" at :{m:02d}" if full[0] == 0 else f" from {full[0]:02d}:{m:02d}")
+                    when = base + ", except " + ", ".join(f"{h:02d}:{m:02d}" for h in missing)
+                    break
     if when is None:
         return None
     days = []
@@ -980,6 +1267,7 @@ def collect_slow(s, node, host, containers, force=False, vms=()):
             jobs.append({"id": jid, "schedule": j.get("schedule"), "storage": st,
                          "enabled": bool(j.get("enabled", 1)), "nextRun": nxt,
                          "mode": j.get("mode") or "snapshot", "keep": j.get("prune-backups"), "comment": j.get("comment"),
+                         "notificationMode": j.get("notification-mode"),
                          "node": j.get("node"), "source": "node" if j.get("node") else "cluster",
                          "storageKeep": (storage_keep.get(st) or {}).get("keep"),
                          "storageType": (storage_keep.get(st) or {}).get("type"),
@@ -1784,6 +2072,7 @@ def build_report(s, host, containers, vms=None):
                      "backupOverlap": (s.get("slow") or {}).get("updateOverlap") or [],
                      "securityOnly": bool((s.get("policy") or {}).get("securityOnly"))},
         "policy": s.get("policy"),
+        "managedBackups": managed_report(s),
         "progress": s.get("progress"),
         # A run's full log is resent until every dashboard says it has stored it (runLogsHave in its reply),
         # so a dashboard that was restarting or offline when the run finished still gets it.
@@ -1972,6 +2261,11 @@ def cmd_report(send=True):
                 backup_plan_checks(s, host.get("node") or CFG["host"], lambda c: ssh(c, 30, stdout_only=True))
             except Exception as e:
                 log(f"backup plan checks: {e}")
+            try:
+                manage_backups(s)
+            except Exception as e:
+                log(f"backup plan: {e}")
+                s.setdefault("managedBackups", {})["error"] = f"could not read or change the backup jobs: {str(e)[-200:]}"
         if pbs_owner():
             try:
                 backup_plan_checks(s, (s.get("pbsHost") or {}).get("name") or CFG["pbs"].get("name") or "backup server",
@@ -2010,15 +2304,23 @@ def handle_replies(replies):
     """Act on decisions and tasks the dashboard sent back (from a report or a quick sync)."""
     if not replies:
         return
-    decisions, tasks, policy = {}, {}, None
+    decisions, tasks, policy, plan = {}, {}, None, None
     for r in replies:
         if isinstance(r.get("policy"), dict):
             policy = r["policy"]
+        if isinstance(r.get("backupPlan"), dict):
+            plan = r["backupPlan"]
         for d in r.get("decisions", []):
             decisions[d["id"]] = d
         for t in r.get("tasks", []):
             tasks[t["id"]] = t
     with state() as s:
+        if plan is not None and (s.get("backupPlan") or {}) != plan:
+            old = s.get("backupPlan") or {}
+            s["backupPlan"] = plan
+            if bool(old.get("enabled")) != bool(plan.get("enabled")):
+                event("info", f"Backup plan turned {'on' if plan.get('enabled') else 'off'} on the dashboard" +
+                      (": this agent sets up the backup jobs" if pbs_owner() else ""), s)
         if policy is not None and (s.get("policy") or {}).get("at") != policy.get("at"):
             old_pbs = (s.get("policy") or {}).get("pbs", "ask")
             s["policy"] = {"securityOnly": bool(policy.get("securityOnly")), "at": policy.get("at"), "by": policy.get("by"),
@@ -2984,13 +3286,51 @@ def being_updated(s, vmid):
     return (s.get("updating") or {}).get(str(vmid), 0) > now_ms()
 
 
-def update_container(vmid, name, mode="auto", only=None):
+PRE_BACKUP_FRESH = 2 * 3600e3   # a backup this recent is enough: no extra one before the update
+
+
+def pre_update_backup(vmid, label):
+    """With the backup plan on and "back up right before its nightly update" set: vzdump this container to the
+    plan's storage (the plan's mode) and wait, unless a backup of it was made in the last 2 hours. A failed backup
+    only logs a warning: the snapshot and update go ahead as before. Returns "done", "fresh", "failed" or None."""
+    with state() as s:
+        bp = s.get("backupPlan") or {}
+    plan = bp.get("plan") or {}
+    if DRY or not bp.get("enabled") or not plan.get("preUpdateBackup") or not plan.get("storage"):
+        return None
+    if int(vmid) not in plan_covers(plan, {int(vmid)}):
+        return None
+    st, mode = str(plan["storage"]), str(plan.get("mode") or "snapshot")
+    try:
+        items = ssh_json(f"pvesh get /nodes/{node_name()}/storage/{shlex.quote(st)}/content --content backup "
+                         f"--vmid {int(vmid)} --output-format json", 120)
+        done, _ = split_unfinished(items)
+        newest = max([(b.get("ctime") or 0) * 1000 for b in done] or [0])
+    except Exception as e:
+        log(f"{label}: could not list backups on {st}: {e}")
+        newest = 0
+    if newest and now_ms() - newest < PRE_BACKUP_FRESH:
+        plog(f"{label}: backed up {round((now_ms() - newest) / 60000)} min ago: no extra backup before the update")
+        return "fresh"
+    progress("backup", f"{label}: backing up to {st} ({mode}) before updating")
+    rc, out = ssh(f"set -o pipefail; vzdump {int(vmid)} --storage {shlex.quote(st)} --mode {shlex.quote(mode)} "
+                  f"--notes-template '{{{{guestname}}}} (before update)' 2>&1 | tail -20", 7200)
+    if rc != 0 or "ERROR:" in out:
+        plog(out[-1500:], "error")
+        event("warn", f"{label}: backup before the update failed ({out.strip()[-150:]}); snapshotting and updating as usual")
+        return "failed"
+    plog(f"{label}: backed up to {st} before the update")
+    return "done"
+
+
+def update_container(vmid, name, mode="auto", only=None, nightly=False):
     with working_on(vmid):
-        return _update_container(vmid, name, mode, only)
+        return _update_container(vmid, name, mode, only, nightly)
 
 
-def _update_container(vmid, name, mode="auto", only=None):
+def _update_container(vmid, name, mode="auto", only=None, nightly=False):
     """mode: auto (nightly), full (approved / "Update now"), security (security updates only).
+    nightly: part of the nightly run (only then the backup plan's "back up right before its nightly update").
     Returns a short result string for the run summary."""
     is_self = vmid == CFG.get("self_vmid")
     label = f"{name} ({vmid})"
@@ -3068,6 +3408,8 @@ def _update_container(vmid, name, mode="auto", only=None):
     # Snapshot first. Without one there is no rollback, so only security fixes go in.
     snap = "hlauto" + time.strftime("%Y%m%d%H%M")
     wait_ct_free(vmid, name, label)
+    if nightly:
+        pre_update_backup(vmid, label)
     progress("snapshot", f"{label}: snapshot {snap}")
     rc, out = take_snapshot(vmid, snap, label)
     if rc != 0:
@@ -3391,7 +3733,7 @@ def cmd_update(mode=None):
             with update_lease(f"{CFG['name']} update run", int(CFG.get("lease_wait_min", 180)) * 60):
                 for vmid, name in targets:
                     try:
-                        results.append(update_container(vmid, name, mode=mode))
+                        results.append(update_container(vmid, name, mode=mode, nightly=True))
                     except Exception as e:
                         results.append(f"{name} ({vmid}): error {e}")
                         event("error", f"{name} ({vmid}): update run crashed: {e}")

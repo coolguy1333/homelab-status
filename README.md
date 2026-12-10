@@ -9,7 +9,7 @@ Claude can read everything the dashboard shows through a read-only connector at 
 | **Overview** | A "needs attention" list, key numbers, a card per Proxmox host, and recent activity |
 | **CTs & VMs** | Every LXC on both hosts with CPU, memory, disk, services, updates, and backups. Row actions: start, shut down, reboot, snapshot, back up now, update now. VMs are listed below them, monitored only: status, uptime, CPU, memory, backups and services (via the QEMU guest agent, or a ping and common ports checked from the LAN); the agents never update, snapshot, start or stop them |
 | **Updates** | A live progress bar while an update runs, approvals (host updates and reboots, held-back updates), the nightly schedule per host (everything low-risk, or **security updates only**), run history, "run now", and per-container "security only" / "update all" |
-| **Backups** | Every backup job, listed once: Proxmox's jobs (cluster-wide or one node), old `vzdump.cron` lines, cron entries and systemd timers that back up, and the backup server's own GC/verify/prune/sync jobs. Each shows its schedule in plain words and as written, the next 5 runs (date and time, in the hosts' time zone), the guests by name, mode, storage, retention and how long its last run took. A 24-hour timeline (a short one on Overview) shows backup runs, each host's nightly update and the backup server's jobs, with overlaps marked. Also the last backup per container (age, size, PBS verification; a backup still being written shows as "backing up"), failed runs, and snapshots |
+| **Backups** | Every backup job, listed once: Proxmox's jobs (cluster-wide or one node), old `vzdump.cron` lines, cron entries and systemd timers that back up, and the backup server's own GC/verify/prune/sync jobs. Each shows its schedule in plain words and as written, the next 5 runs (date and time, in the hosts' time zone), the guests by name, mode, storage, retention and how long its last run took. A 24-hour timeline (a short one on Overview) shows backup runs, each host's nightly update and the backup server's jobs, with overlaps marked. It says whether your own Proxmox jobs run the backups or Homelab Status does (the **Plan** card, below). Also the last backup per container (age, size, PBS verification; a backup still being written shows as "backing up"), failed runs, and snapshots |
 | **Uptime** | Public monitors (tunnel hostnames and WebManager sites are added automatically) and internal services found inside containers and VMs, checked on the LAN |
 | **Local CI** | GitHub Actions on the self-hosted runners: every runner (online/offline, busy, the job it runs now), the queue and wait times, the last 50 jobs (homelab or GitHub-hosted), 14-day stats (jobs, job-minutes, pass rate, queue wait) and the runner container's CPU, memory and disk. With `GITHUB_CI_ADMIN_TOKEN` + `CI_BROKER_TOKEN`: one queue for all repositories, oldest first, as many jobs as the runner machine has room for, and **Run now**. Needs `GITHUB_CI_TOKEN` ([docs/CONFIGURATION.md](docs/CONFIGURATION.md#local-ci-github-actions)) |
 | **Ask agents** | A chat inbox: questions and fix requests to one host's agent, or to every agent at once (**Datacenter**, one combined answer). Follow-ups remember the conversation; messages can be copied, asked again, cancelled or deleted |
@@ -32,6 +32,28 @@ Infrastructure pages require a Cloudflare Access sign-in ([docs/CLOUDFLARE_ACCES
 password with `AUTH_MODE=password`. Setting it up for your own homelab (one host or two, with or without a backup server
 and HA pairs): [docs/BRING_YOUR_OWN.md](docs/BRING_YOUR_OWN.md).
 
+
+## Backup plan (optional, off by default)
+
+**Backups > Plan** (people who can control only) lets Homelab Status run the backups instead of your hand-made
+Proxmox jobs. It is prefilled from those jobs, and each field says where its value came from: the guests (all,
+VMs included, or the ones you tick), storage, how often (every N hours or fixed times), mode, retention, and
+"back up a container right before its nightly update". Nothing changes until you press **Turn on**:
+
+- The agent that manages the backup server (`pbs_updates`) creates Proxmox backup jobs `hls-backup-N`
+  (comment "managed by homelab-status"), leaving out runs that would meet a host's nightly update (with
+  updates at 04:30 and 05:00, "every 2 hours" skips 04:00). Only then does it **disable** (never delete) your
+  jobs whose guests the plan covers, and it records which ones.
+- **Turn off** enables exactly those jobs again, then removes only its own jobs. A job it didn't create is never
+  changed or removed, even if it has the same name or comment.
+- It keeps its jobs in step when you change the plan, add or remove guests, or move an update time. If someone
+  edits a managed job in Proxmox, the card shows what changed and leaves it alone until you press **Overwrite
+  with the plan**.
+- With "back up right before its nightly update" on, each agent backs up a container (plan storage and mode)
+  just before its snapshot and update, unless a backup of it finished in the last 2 hours. If that backup fails,
+  a warning is logged and the update goes ahead as before.
+
+With the plan off (or never saved), everything works as before. Needs agent 1.25.0.
 ## Where it runs
 
 Production runs on two dedicated containers with automatic failover: CT 214 UptimeMonitor (GOD) and

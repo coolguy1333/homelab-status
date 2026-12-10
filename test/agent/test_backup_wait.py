@@ -307,7 +307,7 @@ class RunStart(Base):
         host.ssh = lambda cmd, *a, **k: (0, "ostype: debian") if cmd == "pct config 212" else host_ssh(cmd, *a, **k)
         self.hl.ssh = host.ssh
         order = []
-        self.hl.update_container = lambda vmid, name, mode="auto": (order.append(("update", host.now())), "ok")[1]
+        self.hl.update_container = lambda vmid, name, mode="auto", nightly=False: (order.append(("update", host.now())), "ok")[1]
         self.hl.progress_start = lambda *a, **k: None
         self.hl.progress_end = lambda *a, **k: []
         self.hl.progress_result = lambda *a, **k: None
