@@ -1451,7 +1451,7 @@ const Dash = (() => {
     const lr = (j.lastRuns || []).map(r => `${j.lastRuns.length > 1 || j.source === 'cluster' ? `<b>${esc(r.host)}</b> ` : ''}${r.duration != null ? duration(r.duration / 1000) : r.status === 'running' ? 'running now' : '—'}${r.status && !/^(OK|running)$/i.test(r.status) ? ` <span class="${/^WARN/i.test(r.status) ? 'pct-warn' : 'pct-bad'}">${esc(r.status)}</span>` : ''} <span class="muted">${esc(ago(r.t))}</span>`).join('<br>');
     return `<tr>
       <td>${j.enabled ? dot('up') : dot('')}<b>${esc(j.name)}</b>${j.managed ? ' <span class="badge auto">Homelab Status</span>' : ''}<div class="muted small">${esc(j.sourceLabel)}${j.hosts && j.hosts.length ? ` · ${esc([...new Set(j.hosts)].join(', '))}` : ''}${j.enabled ? '' : ' · disabled'}</div></td>
-      <td>${j.scheduleText ? esc(j.scheduleText) : '<span class="muted">(not read: see Proxmox\'s next run)</span>'}<div><code>${esc(j.schedule || '—')}</code></div></td>
+      <td>${j.scheduleText ? esc(j.scheduleText) : j.oldAgent ? '' : '<span class="muted">(not read: see Proxmox\'s next run)</span>'}<div><code>${esc(j.schedule || '—')}</code></div></td>
       <td class="tl-next">${next.length ? next.map((t, i) => `<div${!j.parsed && i ? ' class="muted"' : ''}>${esc(fmtRun(t, tz))}</div>`).join('') : '—'}${tz ? `<div class="muted small">${esc(tz)}</div>` : ''}</td>
       <td class="tl-guests">${guests}</td>
       <td>${esc(j.mode || '—')}</td><td>${esc(j.storage || '—')}</td>
