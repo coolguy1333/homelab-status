@@ -82,3 +82,13 @@ Every time the app is stopped for more than 45 seconds — including while you u
 ## Data files got corrupted
 
 On startup, an unreadable file is renamed to `<name>.corrupt-<timestamp>` and a fresh one is created, so the app still starts. Restore from a backup, or fix the JSON by hand and rename it back while the app is stopped.
+
+## "snapshot failed (CT is locked (backup))" or a container stopped after its nightly update
+
+A Proxmox backup job was backing the container up when the nightly update reached it: the backup locks the
+container, so it can't be snapshotted, and a reboot then leaves it stopped (it can't start while locked). Since
+agent 1.24.0 the update waits for the backup (`backup_wait_min`, default 30 min), retries the snapshot, waits before
+reboots and starts a container a reboot left stopped. The real fix is the schedule: the Overview warns when a host's
+`update_time` falls on a backup job's start. Re-run `install.sh` with a time between backups (for `*/2:00` backups,
+half past an even hour), or set `update_time` in `config.json` and `OnCalendar` in `/etc/systemd/system/hl-update.timer`,
+then `systemctl daemon-reload && systemctl restart hl-update.timer`.

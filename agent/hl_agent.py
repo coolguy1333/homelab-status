@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.23.0"
+VERSION = "1.24.0"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -103,6 +103,7 @@ def load_config():
     cfg.setdefault("keep_snapshots", 3)
     cfg.setdefault("exclude_vmids", [])
     cfg.setdefault("disk_warn_pct", 90)
+    cfg.setdefault("backup_wait_min", 30)   # how long an update waits for a running backup (min)
     for u in cfg["site_urls"]:
         # Reports carry the agent token and infrastructure details: never send them in clear text.
         if not u.startswith("https://"):
@@ -442,6 +443,183 @@ def job_covers(job, vmid, node):
     return str(vmid) in str(job.get("vmid", "")).split(",")
 
 
+# ------------------------------------------------------------------ Proxmox calendar events (backup job schedules)
+# The forms Proxmox's schedules use: "[weekdays] [[year-]month-day] [hour:]minute", e.g. "*/2:00", "21:30",
+# "mon..fri 02:00", "sat,sun 3:15", "*-1..7 15:00", and the words daily, hourly, weekly, ... Each field is a list
+# (",") of values, ranges ("a..b") and repeats ("a/step", "*/step", "a..b/step"). A single time value is the
+# minute ("*/15" = every 15 minutes). No time = 00:00. Anything else returns None, and callers then show the raw
+# event (and Proxmox's own next-run) instead of guessing.
+CAL_WORDS = {"minutely": "*:*", "hourly": "*:0", "daily": "0:0", "weekly": "mon 0:0", "monthly": "*-*-01 0:0",
+             "yearly": "*-01-01 0:0", "annually": "*-01-01 0:0", "quarterly": "*-01,04,07,10-01 0:0",
+             "semiannually": "*-01,07-01 0:0", "semi-annually": "*-01,07-01 0:0"}
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+WEEKDAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def _cal_field(spec, lo, hi, names=None):
+    """The set of values a calendar field allows, or None if it can't be read."""
+    def num(x):
+        if names is not None:
+            x = x.lower()
+            for i, (short, full) in enumerate(zip(WEEKDAYS, WEEKDAY_NAMES)):
+                if x in (short, full):
+                    return i
+            return None
+        return int(x) if x.isdigit() else None
+    vals = set()
+    for part in spec.split(","):
+        rng, slash, step = part.partition("/")
+        if slash:
+            if not step.isdigit() or int(step) == 0:
+                return None
+        step = int(step) if slash else 1
+        if rng == "*":
+            a, b = lo, hi
+        elif ".." in rng:
+            a, b = (num(x) for x in rng.split("..", 1))
+            if a is None or b is None or a > b:
+                return None
+        else:
+            a = num(rng)
+            if a is None:
+                return None
+            b = hi if slash else a
+        if a < lo or b > hi:
+            return None
+        vals.update(range(a, b + 1, step))
+    return frozenset(vals) if vals else None
+
+
+def parse_calendar(event):
+    """A Proxmox calendar event -> {wd, year, month, day, hour, minute} (sets; wd/year None = any), or None."""
+    ev = " ".join(str(event or "").split()).lower()
+    ev = CAL_WORDS.get(ev, ev)
+    toks = ev.split(" ") if ev else []
+    if not toks:
+        return None
+    spec = {"wd": None, "year": None, "month": frozenset(range(1, 13)), "day": frozenset(range(1, 32)),
+            "hour": frozenset([0]), "minute": frozenset([0])}
+    if toks and toks[0][:1].isalpha():
+        spec["wd"] = _cal_field(toks.pop(0), 0, 6, names=True)
+        if spec["wd"] is None:
+            return None
+    if toks and "-" in toks[0]:
+        parts = toks.pop(0).split("-")
+        if len(parts) == 3:
+            if parts[0] != "*":
+                spec["year"] = _cal_field(parts[0], 1970, 9999)
+                if spec["year"] is None:
+                    return None
+            parts = parts[1:]
+        if len(parts) != 2:
+            return None
+        spec["month"], spec["day"] = _cal_field(parts[0], 1, 12), _cal_field(parts[1], 1, 31)
+        if spec["month"] is None or spec["day"] is None:
+            return None
+    if toks:
+        parts = toks.pop(0).split(":")
+        if len(parts) == 1:
+            parts = ["*"] + parts           # one value is the minute
+        if len(parts) == 3:                 # seconds: only ":00" (backup jobs start on the minute)
+            if _cal_field(parts[2], 0, 59) != frozenset([0]):
+                return None
+            parts = parts[:2]
+        if len(parts) != 2:
+            return None
+        spec["hour"], spec["minute"] = _cal_field(parts[0], 0, 23), _cal_field(parts[1], 0, 59)
+        if spec["hour"] is None or spec["minute"] is None:
+            return None
+    if toks:
+        return None
+    return spec
+
+
+def calendar_next(spec, after, n=1, tz=None, max_days=1500):
+    """The next n start times (aware datetimes in tz) strictly after the aware datetime `after`."""
+    from datetime import datetime, timedelta
+    tz = tz or after.tzinfo
+    start = after.astimezone(tz)
+    out, d = [], start.date()
+    hours, minutes = sorted(spec["hour"]), sorted(spec["minute"])
+    for _ in range(max_days):
+        if ((spec["wd"] is None or d.weekday() in spec["wd"]) and d.month in spec["month"] and d.day in spec["day"]
+                and (spec["year"] is None or d.year in spec["year"])):
+            for h in hours:
+                for m in minutes:
+                    t = datetime(d.year, d.month, d.day, h, m, tzinfo=tz)
+                    if t.timestamp() > after.timestamp():
+                        out.append(t)
+                        if len(out) >= n:
+                            return out
+        d += timedelta(days=1)
+    return out
+
+
+def zone(name=None):
+    """A ZoneInfo for a zone name (e.g. "America/Chicago"), or this machine's own zone; None if unknown."""
+    try:
+        from zoneinfo import ZoneInfo
+        if not name:
+            real = os.path.realpath("/etc/localtime")
+            name = real.split("zoneinfo/", 1)[1] if "zoneinfo/" in real else None
+        return ZoneInfo(name) if name else None
+    except Exception:
+        return None
+
+
+def host_zone():
+    """The Proxmox host's time zone (backup schedules run in it), falling back to this container's."""
+    rc, out = ssh("timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null", 30)
+    name = out.strip().splitlines()[0].strip() if rc == 0 and out.strip() else None
+    return zone(name) if name and re.match(r"^[A-Za-z0-9_+./-]+$", name) else zone()
+
+
+def backup_wait_min():
+    try:
+        return max(0, int(CFG.get("backup_wait_min", 30)))
+    except (TypeError, ValueError):
+        return 30
+
+
+def update_overlaps(jobs, update_time, wait_min, now, upd_tz, host_tz, days=35):
+    """Backup jobs whose runs start at the nightly update time or less than wait_min before it (the run would
+    find the backup still going). jobs: as collect_slow lists them (enabled, covers, schedule). A schedule that
+    can't be read is skipped, never guessed. Returns [{job, schedule, updateTime, backupAt}]."""
+    from datetime import datetime, timedelta
+    m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", str(update_time or "").strip())
+    if not m or not upd_tz or not host_tz:
+        return []
+    hh, mm = int(m.group(1)), int(m.group(2))
+    window = timedelta(minutes=max(1, wait_min))
+    today = now.astimezone(upd_tz).date()
+    out = []
+    for j in jobs:
+        if not j.get("enabled", True) or not j.get("covers"):
+            continue
+        spec = parse_calendar(j.get("schedule"))
+        if not spec:
+            continue
+        for k in range(days):
+            d = today + timedelta(days=k)
+            u = datetime(d.year, d.month, d.day, hh, mm, tzinfo=upd_tz)
+            nxt = calendar_next(spec, u - window, 1, host_tz, max_days=days + 2)
+            if nxt and nxt[0].timestamp() <= u.timestamp():
+                out.append({"job": j.get("id"), "schedule": j.get("schedule"), "updateTime": f"{hh:02d}:{mm:02d}",
+                            "backupAt": nxt[0].strftime("%H:%M"),
+                            "weekday": WEEKDAYS[nxt[0].weekday()] if spec["wd"] is not None else None})
+                break
+    return out
+
+
+def overlap_text(node, ov, wait_min):
+    first = ov[0]
+    jobs = ", ".join(f"{o['job']} ({o['schedule']}, starts {o['backupAt']}" + (f" on {o['weekday']}" if o.get("weekday") else "")
+                     + ")" for o in ov[:3])
+    return (f"Nightly updates on {node} start at {first['updateTime']}, while backup job{'s' if len(ov) > 1 else ''} {jobs} "
+            f"{'is' if len(ov) == 1 else 'are'} running: the update waits for the backup (up to {wait_min} min). "
+            f"Move update_time between backups (for */2:00 backups, half past an even hour).")
+
+
 DISCOVER_EVERY_MIN = 90  # config: discover_every_min (60-120)
 
 
@@ -511,6 +689,17 @@ def collect_slow(s, node, host, containers, force=False, vms=()):
                          "covers": sorted(v for v in vmids if job_covers(j, v, node)), "_raw": j})
     except Exception as e:
         log(f"backup jobs: {e}")
+    overlap = []
+    try:
+        from datetime import datetime, timezone
+        wait = backup_wait_min()
+        overlap = update_overlaps(jobs, CFG.get("update_time"), wait, datetime.now(timezone.utc), zone(), host_zone())
+        if overlap:
+            key = "overlap:" + ",".join(f"{o['job']}@{o['backupAt']}" for o in overlap) + f"/{CFG.get('update_time')}"
+            if cooled(s, key, 86400):
+                event("warn", overlap_text(node, overlap, wait), s)
+    except Exception as e:
+        log(f"backup/update overlap check: {e}")
     backups = {}
     pbs = []
     all_backup_storages = [x for x in ssh_json(f"pvesh get /nodes/{node}/storage --output-format json")
@@ -586,7 +775,7 @@ def collect_slow(s, node, host, containers, force=False, vms=()):
         pbs += [dict(p, reachable=False, stale=True) for p in (prev.get("pbs") or []) if p.get("storage") not in known]
         stale = True
     slow = {"t": now_ms(), "jobs": jobs, "backups": {str(k): v for k, v in backups.items()}, "tasks": tasks[:40], "pbs": pbs,
-            "backupStale": stale, "unreachableStorage": unreachable,
+            "backupStale": stale, "unreachableStorage": unreachable, "updateOverlap": overlap,
             "snapshots": {str(k): v for k, v in snaps.items()},
             "services": disc["services"], "public": disc["public"], "webmanager": disc["webmanager"]}
     s["slow"] = slow
@@ -1152,13 +1341,15 @@ def autofix(s, host, containers):
     """Cheap, safe fixes done by the script. Anything harder is reported as an error event for a person to look at."""
     for c in containers:
         vmid = c["vmid"]
+        if being_updated(s, vmid):
+            continue  # the update run has it (a reboot or rollback in progress): it starts it again itself
         if c["onboot"] and c["status"] != "running" and vmid not in CFG["exclude_vmids"]:
             if cooled(s, f"start:{vmid}", 900):
                 rc, out = ssh(f"pct start {vmid}", 120)
                 if rc == 0:
                     event("warn", f"{c['name']} ({vmid}) was {c['status']}; started it again", s)
                     c["status"] = "starting"
-                elif "locked" in out and "BUSY" not in ssh("pgrep -f 'vzdump|pct snapshot|pct rollback' >/dev/null && echo BUSY")[1] \
+                elif "locked" in out and "HL-BUSY" not in ssh("pgrep -f '[v]zdump|[p]ct snapshot|[p]ct rollback' >/dev/null && echo HL-BUSY")[1] \
                         and ssh(f"pct unlock {vmid}")[0] == 0 and ssh(f"pct start {vmid}", 120)[0] == 0:
                     # A lock left behind by an interrupted backup/snapshot: nothing is running, so clear it (no Claude).
                     event("warn", f"{c['name']} ({vmid}) was stuck with a stale lock ({out.strip()[-80:]}); unlocked and started it", s)
@@ -1261,7 +1452,8 @@ def build_report(s, host, containers, vms=None):
         "webmanager": (s.get("slow") or {}).get("webmanager", []),
         "pbsHost": ({**(s.get("pbsHost") or {}), "runs": (s.get("pbsRuns") or [])[-20:],
                      "policy": (s.get("policy") or {}).get("pbs", "ask")} if pbs_owner() and s.get("pbsHost") else None),
-        "schedule": {"updates": CFG.get("update_time"), "reportEvery": 300,
+        "schedule": {"updates": CFG.get("update_time"), "reportEvery": 300, "backupWaitMin": backup_wait_min(),
+                     "backupOverlap": (s.get("slow") or {}).get("updateOverlap") or [],
                      "securityOnly": bool((s.get("policy") or {}).get("securityOnly"))},
         "policy": s.get("policy"),
         "progress": s.get("progress"),
@@ -1696,7 +1888,7 @@ def q_power(verb, word):
         if verb == "shutdown":
             return f"I won't shut down **{name}**: it is this agent's own container."
         if verb == "reboot":
-            ssh(f"systemd-run --on-active=20 --unit=hl-selfreboot-{int(time.time())} pct reboot {vmid}")
+            ssh(self_reboot_cmd(vmid, 20, f"hl-selfreboot-{int(time.time())}"))
             return f"**{name}** (this agent's own container) reboots in 20 seconds."
     cmd = {"start": f"pct start {vmid}", "shutdown": f"pct shutdown {vmid} --timeout 120", "reboot": f"pct reboot {vmid} --timeout 120"}[verb]
     rc, out = ssh(cmd, 300)
@@ -2330,7 +2522,146 @@ def fmt_log(lines):
     return "\n".join(time.strftime("%H:%M:%S", time.localtime(l["t"] / 1000)) + "  " + l["m"] for l in lines)
 
 
+# ------------------------------------------------------------------ backups and updates take turns
+# Proxmox's backup jobs lock each container while they back it up ("lock: backup" in its config). A snapshot taken
+# then fails ("CT is locked (backup)"), and a container rebooted then stops and can't start again until the backup
+# ends (the pre-start hook refuses a locked container). So an update waits for the backup first: at the start of
+# the run (any backup on the host), before each snapshot, and before each reboot (that container's backup).
+BACKUP_POLL = 30          # s between checks while waiting for a backup
+SNAP_RETRIES, SNAP_RETRY_WAIT = 3, 60
+
+
+def sleep(seconds):
+    time.sleep(seconds)   # one place for the tests to stub
+
+
+def ct_busy(vmid):
+    """Why the container can't be snapshotted or rebooted right now: "backup" (a backup holds its lock, or a
+    backup task for it runs), another lock name (e.g. "snapshot"), or None when it is free."""
+    v = int(vmid)
+    rc, out = ssh(f"pct config {v} 2>/dev/null | sed -n 's/^lock: *//p' | head -1; "
+                  f"pgrep -f '^task UPID:([^:]*:){{4}}vzdump:{v}:' >/dev/null && echo HL-BACKUP-TASK; true", 60)
+    lines = [l.strip() for l in out.splitlines() if l.strip()]
+    if "HL-BACKUP-TASK" in lines:
+        return "backup"
+    lock = next((l for l in lines if re.fullmatch(r"[a-z-]+", l)), None)
+    return lock
+
+
+def host_backup_busy():
+    rc, out = ssh(f"{{ {PVE_BUSY}; }} && echo HL-BUSY; true", 60)
+    return "HL-BUSY" in out
+
+
+def wait_until_free(check, what, label, limit_min=None):
+    """Wait (polling every BACKUP_POLL s) while check() returns a reason, at most limit_min (backup_wait_min).
+    The wait goes into the running update's log and the events. Returns True when free, False at the limit."""
+    limit = backup_wait_min() if limit_min is None else limit_min
+    why = check()
+    if not why:
+        return True
+    started = time.time()
+    what_now = what(why)
+    progress("backup-wait")
+    event("info", f"{label}: waiting for {what_now} to finish (checking every {BACKUP_POLL} s, at most {limit} min)")
+    while why and time.time() - started < limit * 60:
+        sleep(BACKUP_POLL)
+        why = check()
+    mins = max(1, round((time.time() - started) / 60))
+    if why:
+        event("warn", f"{label}: {what_now} was still running after {limit} min (backup_wait_min); going on")
+        return False
+    event("info", f"{label}: {what_now} finished after {mins} min; going on")
+    return True
+
+
+def wait_ct_free(vmid, name, label=None):
+    return wait_until_free(lambda: ct_busy(vmid),
+                           lambda why: f"the backup of {name}" if why == "backup" else f"{name}'s '{why}' lock",
+                           label or f"{name} ({vmid})")
+
+
+def take_snapshot(vmid, snap, label):
+    """pct snapshot, tried again (SNAP_RETRIES times, SNAP_RETRY_WAIT s apart) when the container is locked."""
+    cmd = f"pct snapshot {int(vmid)} {snap} --description 'homelab agent: before updates'"
+    rc, out = ssh(cmd, 600)
+    tries = 0
+    while rc != 0 and "locked" in out and tries < SNAP_RETRIES:
+        tries += 1
+        plog(f"{label}: snapshot failed ({out[-120:]}); trying again in {SNAP_RETRY_WAIT} s ({tries}/{SNAP_RETRIES})", "warn")
+        sleep(SNAP_RETRY_WAIT)
+        rc, out = ssh(cmd, 600)
+    return rc, out
+
+
+def start_if_stopped(vmid, label, why):
+    """Start a container that should be running but isn't (e.g. a reboot that hit a backup lock).
+    Returns True when it runs."""
+    if wait_running(vmid, 5):
+        return True
+    wait_ct_free(vmid, label.rsplit(" (", 1)[0], label)
+    rc, out = ssh(f"pct start {int(vmid)}", 120)
+    ok = wait_running(vmid)
+    event("warn" if ok else "error", f"{label} was stopped {why}; " +
+          ("started it again" if ok else f"it would not start: {out[-200:]}"))
+    return ok
+
+
+def reboot_container(vmid, name, label):
+    """The reboot an update asked for. Waits for a backup lock first; if it doesn't clear, the reboot is left for
+    later (rebooting a locked container leaves it stopped). Starts it again if the reboot left it stopped.
+    Returns True when it rebooted."""
+    if not wait_ct_free(vmid, name, label) and ct_busy(vmid):
+        event("warn", f"{label}: the update asked for a reboot, but the container is still locked after "
+                      f"{backup_wait_min()} min: not rebooting it now. Reboot it once the backup is done.")
+        return False
+    ssh(f"pct reboot {int(vmid)}", 300)
+    if not wait_running(vmid):
+        start_if_stopped(vmid, label, "after its reboot")
+    return True
+
+
+def self_reboot_cmd(vmid, delay, unit):
+    """systemd-run command for this agent's own container: in `delay` s, wait (up to backup_wait_min) while a
+    backup holds its lock, then reboot it; still locked then = no reboot (it would stay stopped)."""
+    v = int(vmid)
+    n = max(1, backup_wait_min() * 60 // BACKUP_POLL)
+    busy = f"pct config {v} | grep -q '^lock:' || pgrep -f '^task UPID:([^:]*:){{4}}vzdump:{v}:' >/dev/null"
+    script = (f"i=0; while [ $i -lt {n} ] && {{ {busy}; }}; do [ $i -eq 0 ] && echo 'Locked (backup): waiting'; "
+              f"i=$((i+1)); sleep {BACKUP_POLL}; done; "
+              f"if {{ {busy}; }}; then echo 'Still locked: not rebooting'; exit 1; fi; exec pct reboot {v}")
+    return f"systemd-run --on-active={int(delay)} --unit={unit} /bin/sh -c {shlex.quote(script)}"
+
+
+UPDATING_TTL = 3 * 3600e3
+
+
+@contextmanager
+def working_on(vmid):
+    """Mark a container as being updated, so autofix (another process) doesn't start it while the update has it
+    stopped (a reboot, a rollback). The mark expires by itself if this process dies."""
+    if DRY:
+        yield
+        return
+    with state() as s:
+        s.setdefault("updating", {})[str(vmid)] = now_ms() + UPDATING_TTL
+    try:
+        yield
+    finally:
+        with state() as s:
+            (s.get("updating") or {}).pop(str(vmid), None)
+
+
+def being_updated(s, vmid):
+    return (s.get("updating") or {}).get(str(vmid), 0) > now_ms()
+
+
 def update_container(vmid, name, mode="auto", only=None):
+    with working_on(vmid):
+        return _update_container(vmid, name, mode, only)
+
+
+def _update_container(vmid, name, mode="auto", only=None):
     """mode: auto (nightly), full (approved / "Update now"), security (security updates only).
     Returns a short result string for the run summary."""
     is_self = vmid == CFG.get("self_vmid")
@@ -2408,8 +2739,9 @@ def update_container(vmid, name, mode="auto", only=None):
 
     # Snapshot first. Without one there is no rollback, so only security fixes go in.
     snap = "hlauto" + time.strftime("%Y%m%d%H%M")
+    wait_ct_free(vmid, name, label)
     progress("snapshot", f"{label}: snapshot {snap}")
-    rc, out = ssh(f"pct snapshot {int(vmid)} {snap} --description 'homelab agent: before updates'", 600)
+    rc, out = take_snapshot(vmid, snap, label)
     if rc != 0:
         event("warn", f"{label}: snapshot failed ({out[-150:]}); installing security updates only, no rollback possible")
         snap = None
@@ -2446,7 +2778,7 @@ def update_container(vmid, name, mode="auto", only=None):
     if is_self:
         # Can't watch our own reboot or roll ourselves back from inside: hand those to the host.
         if needs_reboot:
-            ssh(f"systemd-run --on-active=90 --unit=hl-selfreboot-{snap or 'x'} pct reboot {int(vmid)}")
+            ssh(self_reboot_cmd(vmid, 90, f"hl-selfreboot-{snap or 'x'}-{int(time.time())}"))
             LEASE["linger"] = 6 * 60  # the other connector carries the tunnels meanwhile: keep its run waiting
             event("info", f"{label}: updated ({what}); rebooting this agent's container in 90 s")
         result = "ok" if apt_ok else "failed"
@@ -2456,22 +2788,28 @@ def update_container(vmid, name, mode="auto", only=None):
             prune_snapshots(vmid)
         return f"{label}: {what} installed{' (reboot scheduled)' if needs_reboot else ''}"
 
+    rebooted = False
     if needs_reboot:
         progress("reboot", f"{label}: rebooting (the update asked for it)")
-        ssh(f"pct reboot {int(vmid)}", 300)
-        wait_running(vmid)
+        rebooted = reboot_container(vmid, name, label)
     progress("health", f"{label}: health check (services and listening ports)")
-    time.sleep(15)
+    sleep(15)
     post_h = health(vmid)
+    if pre["running"] and not post_h["running"] and needs_reboot:
+        # A reboot that hit a backup lock (or failed to start) leaves it stopped: start it, then judge.
+        if start_if_stopped(vmid, label, "after its reboot"):
+            sleep(15)
+            post_h = health(vmid)
     problems = broken(pre, post_h)
     if problems:  # services can be slow to come back: look again before deciding
         plog(f"{label}: not healthy yet ({'; '.join(problems)}), checking again in 45 s", "warn")
-        time.sleep(45)
+        sleep(45)
         post_h = health(vmid)
         problems = broken(pre, post_h)
 
     if problems and snap:
         progress("rollback", f"{label}: still broken ({'; '.join(problems)}), rolling back to {snap}", level="error")
+        wait_ct_free(vmid, name, label)  # a rollback can't run while a backup holds the lock
         rc, out2 = ssh(f"pct stop {int(vmid)}; pct rollback {int(vmid)} {snap} && pct start {int(vmid)}", 900)
         msg = f"{label}: update broke it ({'; '.join(problems)}); rolled back to {snap}" + ("" if rc == 0 else f" — ROLLBACK FAILED: {out2[-200:]}")
         event("error", msg)
@@ -2501,7 +2839,7 @@ def update_container(vmid, name, mode="auto", only=None):
                 s["pending"].pop(k)
     if snap:
         prune_snapshots(vmid)
-    return f"{label}: {what} installed" + (" and rebooted" if needs_reboot else "") + ("" if apt_ok else " (apt reported errors)")
+    return f"{label}: {what} installed" + (" and rebooted" if rebooted else " (reboot postponed: still locked)" if needs_reboot else "") + ("" if apt_ok else " (apt reported errors)")
 
 
 def check_host_updates():
@@ -2718,6 +3056,10 @@ def cmd_update(mode=None):
         results = []
         progress_start("run", mode, targets, "Security-only update run" if mode == "security" else "Nightly update run")
         try:
+            if not DRY and targets:
+                # Backups first, then updates: a backup running now would lock the containers we snapshot.
+                wait_until_free(lambda: "backup" if host_backup_busy() else None,
+                                lambda why: f"the backup or restore running on {node}", f"Nightly update on {node}")
             with update_lease(f"{CFG['name']} update run", int(CFG.get("lease_wait_min", 180)) * 60):
                 for vmid, name in targets:
                     try:
@@ -3079,7 +3421,7 @@ def cmd_ctaction(tid):
             if typ == "shutdown" and vmid == CFG.get("self_vmid"):
                 raise RuntimeError("refusing to shut down this agent's own container")
             if typ == "reboot" and vmid == CFG.get("self_vmid"):
-                rc, o = ssh(f"systemd-run --on-active=20 --unit=hl-selfreboot-{int(time.time())} pct reboot {vmid}")
+                rc, o = ssh(self_reboot_cmd(vmid, 20, f"hl-selfreboot-{int(time.time())}"))
                 out = "This agent's container reboots in 20 seconds."
             else:
                 cmd = {"start": f"pct start {vmid}", "shutdown": f"pct shutdown {vmid} --timeout 120", "reboot": f"pct reboot {vmid} --timeout 120"}[typ]
