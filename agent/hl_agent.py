@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.25.0"
+VERSION = "1.25.1"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -1060,9 +1060,12 @@ def schedule_info(event, tz, first=None, spec=None, now=None):
 
 
 def upid_start(upid):
-    """A Proxmox task id's start time (ms): UPID:node:pid:pstart:STARTTIME(hex):type:id:user:"""
+    """A task id's start time (ms). Proxmox VE: UPID:node:pid:pstart:STARTTIME:type:id:user: (hex fields).
+    The backup server has one more hex field (the task number) before it: UPID:node:pid:pstart:task:STARTTIME:..."""
     try:
-        return int(str(upid).split(":")[4], 16) * 1000
+        p = str(upid).split(":")
+        pbs = len(p) > 6 and re.fullmatch(r"[0-9A-Fa-f]{8}", p[4] or "") and re.fullmatch(r"[0-9A-Fa-f]{8}", p[5] or "")
+        return int(p[5] if pbs else p[4], 16) * 1000
     except (IndexError, ValueError):
         return None
 
