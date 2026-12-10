@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.29.2](https://github.com/coolguy1333/homelab-status/compare/v2.29.1...v2.29.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* **agent:** make nightly updates wait for backups instead of colliding with them ([9b2fc54](https://github.com/coolguy1333/homelab-status/commit/9b2fc548cb4535e593cc30550257d559a56b7242))
+* make nightly updates wait for backups ([bb3e692](https://github.com/coolguy1333/homelab-status/commit/bb3e6926ea8ebcc4ae779abea586d03f0e250cd3))
+
 ## [2.29.1](https://github.com/coolguy1333/homelab-status/compare/v2.29.0...v2.29.1) (2026-12-06)
 
 
