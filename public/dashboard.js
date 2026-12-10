@@ -481,6 +481,7 @@ const Dash = (() => {
       <h3 class="sec-title">Core servers</h3>${coreCards()}
       ${kpis}
       <h3 class="sec-title">Proxmox hosts</h3>${hosts}
+      ${bview().timeline && bview().timeline.rows.length ? `<div class="card pad"><div class="att-head"><h3>Backups and updates, next 24 h</h3><a href="#backups">Backups →</a></div>${timelineHtml(bview().timeline, true)}</div>` : ''}
       <div class="card pad"><div class="att-head"><h3>Recent activity</h3><a href="#activity">All activity →</a></div>
         ${recent ? `<ul class="events">${recent}</ul>` : '<p class="muted">Nothing yet.</p>'}</div>`;
   }
@@ -1369,9 +1370,7 @@ const Dash = (() => {
       ${[...bstore.values()].map(s => kpi(`Storage ${s.name}`, `${Math.round(s.used / s.total * 100)}%`, `${bytes(s.used)} of ${bytes(s.total)}`, s.used / s.total > 0.9 ? 'bad' : s.used / s.total > 0.75 ? 'warn' : '')).join('')}
     </div>`;
 
-    const jobRows = [...jobs.values()].map(j => `<tr><td>${j.enabled ? dot('up') : dot('')}${esc(j.comment || j.id)}</td><td><code>${esc(j.schedule)}</code></td><td>${esc(j.storage)}</td>
-      <td>${esc(j.guests)}</td><td>${esc(j.mode || '')}</td><td>${j.keep ? esc(Object.entries(j.keep).map(([k, v]) => `${k.replace('keep-', '')} ${v}`).join(', ')) : ''}</td>
-      <td>${j.nextRun ? `${esc(fmtTime(j.nextRun))} <span class="muted">${esc(new Date(j.nextRun).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))}</span>` : '—'}</td></tr>`).join('');
+    const jobRows = bview().jobs.map(jobRowHtml).join('');
 
     const rows = cs.slice().sort((x, y) => (backupAge(y) ?? 9e15) - (backupAge(x) ?? 9e15)).map(c => {
       const b = c.backup || {};
@@ -1379,7 +1378,7 @@ const Dash = (() => {
       const snaps = (c.snapshots || []).length;
       return `<tr><td>${dot(c.status === 'running' ? 'up' : c.onboot ? 'down' : '')}<b>${esc(c.name)}</b>${c.type === 'vm' ? '<span class="vm-tag">VM</span>' : ''} <span class="muted">${c.vmid}</span><span class="sub-host muted">${esc(c.host)}</span></td><td>${esc(c.host)}</td>
         <td>${b.covered ? '<span class="pct-good">yes</span>' : '<span class="pct-bad">no</span>'}</td>
-        <td><span class="${ageCls(age)}">${b.last ? esc(ago(b.last.t)) : 'never'}</span></td>
+        <td><span class="${ageCls(age)}">${b.last ? esc(ago(b.last.t)) : 'never'}</span>${b.running ? ` <span class="tag restart" title="A backup started ${esc(ago(b.running))} is still being written">backing up</span>` : ''}</td>
         <td class="num">${b.last && b.last.size ? bytes(b.last.size) : '—'}</td>
         <td>${b.last ? (b.last.verified === 'ok' ? '<span class="pct-good">ok</span>' : `<span class="${b.last.verified === 'failed' ? 'pct-bad' : 'muted'}">${esc(b.last.verified || 'not yet')}</span>`) : ''}</td>
         <td class="num">${esc(b.count || 0)}</td><td class="num">${c.type === 'vm' ? '<span class="muted" title="The agents never snapshot VMs">n/a</span>' : snaps || '<span class="muted">0</span>'}</td></tr>`;
@@ -1398,12 +1397,66 @@ const Dash = (() => {
       <div class="card table-card"><div class="table-wrap"><table class="ctable ct-backups">
         <thead><tr><th>Guest</th><th>Host</th><th>In a job</th><th>Last backup</th><th>Size</th><th>Verified</th><th>Kept</th><th>Snapshots</th></tr></thead>
         <tbody>${rows || '<tr><td colspan="8" class="muted">No data yet.</td></tr>'}</tbody></table></div></div>
+      <h3 class="sec-title">Next 24 hours</h3>
+      <div class="card pad">${timelineHtml(bview().timeline)}</div>
       <h3 class="sec-title">Backup jobs</h3>
       <div class="card table-card"><div class="table-wrap"><table class="ctable ct-jobs">
-        <thead><tr><th>Job</th><th>Schedule</th><th>Storage</th><th>Guests</th><th>Mode</th><th>Retention</th><th>Next run</th></tr></thead>
-        <tbody>${jobRows || '<tr><td colspan="7" class="muted">No backup jobs found.</td></tr>'}</tbody></table></div></div>
+        <thead><tr><th>Job</th><th>Schedule</th><th>Next runs</th><th>Guests</th><th>Mode</th><th>Storage</th><th>Retention</th><th>Last run took</th></tr></thead>
+        <tbody>${jobRows || '<tr><td colspan="8" class="muted">No backup jobs found.</td></tr>'}</tbody></table></div></div>
       <h3 class="sec-title">Recent runs</h3>
       <div class="card pad">${taskRows ? `<ul class="events">${taskRows}</ul>` : '<p class="muted">No backup runs reported yet.</p>'}</div>`;
+  }
+
+  // ------------------------------------------------------------ backup schedules (the server's backupView)
+  const bview = () => (st.data && st.data.backups) || { jobs: [], timeline: null, tz: null };
+  function fmtIn(t, tz, opts) {
+    try { return new Date(t).toLocaleString(undefined, { ...opts, timeZone: tz || undefined }); } catch { return new Date(t).toLocaleString(undefined, opts); }
+  }
+  const fmtRun = (t, tz) => fmtIn(t, tz, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const fmtHm = (t, tz) => fmtIn(t, tz, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  // 24 hours from now: one row per backup job, host update and backup-server job (compact: three rows).
+  function timelineHtml(tl, compact = false) {
+    if (!tl || !tl.rows || !tl.rows.length) return '<p class="muted">Nothing scheduled in the next 24 hours.</p>';
+    const tz = bview().tz;
+    const span = tl.end - tl.start;
+    const pos = t => Math.max(0, Math.min(100, ((t - tl.start) / span) * 100));
+    let rows = tl.rows;
+    if (compact) {
+      const merge = (kind, label) => ({ kind, label, runs: rows.filter(r => r.kind === kind).flatMap(r => r.runs.map(x => ({ ...x, what: r.label }))) });
+      rows = [merge('backup', 'Backups'), merge('update', 'Nightly updates'), merge('pbs', 'Backup server')].filter(r => r.runs.length);
+    }
+    const step = (compact ? 6 : 3) * HOUR;
+    const ticks = [];
+    for (let t = Math.ceil(tl.start / HOUR) * HOUR; t < tl.end; t += HOUR) {
+      const h = Number(fmtIn(t, tz, { hour: 'numeric', hourCycle: 'h23' }));
+      if (h % (step / HOUR) === 0) ticks.push(`<span class="tl-tick" style="left:${pos(t).toFixed(2)}%">${esc(fmtHm(t, tz))}</span>`);
+    }
+    const bar = r => r.runs.map(x => {
+      const w = Math.max(0.35, pos(x.t + x.len) - pos(x.t));
+      const title = `${x.what || r.label}: ${fmtRun(x.t, tz)}${x.len ? ` (about ${duration(x.len / 1000)})` : ''}${x.overlap ? `\n⚠ ${x.overlap}` : ''}`;
+      return `<span class="tl-run k-${r.kind}${x.overlap ? ' overlap' : ''}" style="left:${pos(x.t).toFixed(2)}%;width:${w.toFixed(2)}%" title="${esc(title)}"></span>`;
+    }).join('');
+    return `<div class="timeline${compact ? ' compact' : ''}">
+      <div class="tl-row tl-axis"><span class="tl-label"></span><span class="tl-track">${ticks.join('')}</span></div>
+      ${rows.map(r => `<div class="tl-row"><span class="tl-label" title="${esc(r.sub || '')}">${esc(r.label)}${r.sub && !compact ? `<small class="muted">${esc(r.sub)}</small>` : ''}</span><span class="tl-track">${bar(r)}</span></div>`).join('')}
+      ${(tl.overlaps || []).length ? `<ul class="att-list tl-warn">${[...new Set(tl.overlaps.map(o => o.text))].map(t => `<li class="att warn"><span class="att-ico">▲</span><span>${esc(t)}</span></li>`).join('')}</ul>` : ''}
+    </div>`;
+  }
+  function jobRowHtml(j) {
+    const tz = j.tz || bview().tz;
+    const next = (j.nextRuns || []).filter(t => t > Date.now() - 60e3).slice(0, 5);
+    const guests = j.guestList && j.guestList.length
+      ? j.guestList.map(g => `${esc(g.name || `guest ${g.vmid}`)} <span class="muted">${g.vmid}</span>`).join(', ')
+      : esc(j.guests || '—');
+    const lr = (j.lastRuns || []).map(r => `${j.lastRuns.length > 1 || j.source === 'cluster' ? `<b>${esc(r.host)}</b> ` : ''}${r.duration != null ? duration(r.duration / 1000) : r.status === 'running' ? 'running now' : '—'}${r.status && !/^(OK|running)$/i.test(r.status) ? ` <span class="${/^WARN/i.test(r.status) ? 'pct-warn' : 'pct-bad'}">${esc(r.status)}</span>` : ''} <span class="muted">${esc(ago(r.t))}</span>`).join('<br>');
+    return `<tr>
+      <td>${j.enabled ? dot('up') : dot('')}<b>${esc(j.name)}</b>${j.managed ? ' <span class="badge auto">Homelab Status</span>' : ''}<div class="muted small">${esc(j.sourceLabel)}${j.hosts && j.hosts.length ? ` · ${esc([...new Set(j.hosts)].join(', '))}` : ''}${j.enabled ? '' : ' · disabled'}</div></td>
+      <td>${j.scheduleText ? esc(j.scheduleText) : '<span class="muted">(not read: see Proxmox\'s next run)</span>'}<div><code>${esc(j.schedule || '—')}</code></div></td>
+      <td class="tl-next">${next.length ? next.map((t, i) => `<div${!j.parsed && i ? ' class="muted"' : ''}>${esc(fmtRun(t, tz))}</div>`).join('') : '—'}${tz ? `<div class="muted small">${esc(tz)}</div>` : ''}</td>
+      <td class="tl-guests">${guests}</td>
+      <td>${esc(j.mode || '—')}</td><td>${esc(j.storage || '—')}</td>
+      <td>${j.retention ? `${esc(j.retention.text)}${j.retention.from && j.retention.from !== 'job' ? `<div class="muted small">from ${esc(j.retention.from)}</div>` : ''}` : '—'}</td>
+      <td>${lr || '—'}</td></tr>`;
   }
 
   // ------------------------------------------------------------ Uptime: internal services
