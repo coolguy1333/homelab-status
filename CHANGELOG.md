@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.30.1](https://github.com/coolguy1333/homelab-status/compare/v2.30.0...v2.30.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **agent:** read the start time of backup server tasks from the right field ([8a2474a](https://github.com/coolguy1333/homelab-status/commit/8a2474affeae30fe7962901dfd46ef47c1261556))
+* **agent:** read the start time of backup server tasks from the right field ([90e318d](https://github.com/coolguy1333/homelab-status/commit/90e318dd7234019b52279454ee629e374424e337))
+
 ## [2.30.0](https://github.com/coolguy1333/homelab-status/compare/v2.29.2...v2.30.0) (2026-12-10)
 
 
