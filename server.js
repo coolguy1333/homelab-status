@@ -932,7 +932,7 @@ async function handleApi(req, res, url) {
   if (p === '/api/infra' && method === 'GET') {
     if (needAuth()) return;
     const agents = infra.summary();
-    return send(res, 200, { agents, backups: backupView(agents), services: infra.services(), core: infra.coreSummary(), chats: infra.chatList(), updateLease: infra.leaseInfo(), agentAccess: store.settings.agentAccess || '', serverTime: Date.now() });
+    return send(res, 200, { agents, backups: backupView(agents), backupPlan: infra.backupPlanView(), services: infra.services(), core: infra.coreSummary(), chats: infra.chatList(), updateLease: infra.leaseInfo(), agentAccess: store.settings.agentAccess || '', serverTime: Date.now() });
   }
 
   // WebManager's status feed: signed-in only (like /api/infra), whatever PUBLIC_DASHBOARD says. Never part of
@@ -1021,6 +1021,25 @@ async function handleApi(req, res, url) {
   if (gm && method === 'DELETE') { if (needControl()) return; infra.deleteGroup(gm[1]); return send(res, 200, { ok: true }); }
   const dm = p.match(/^\/api\/infra\/([A-Za-z0-9_-]{1,40})\/tasks\/([a-f0-9]{12})$/);
   if (dm && method === 'DELETE') { if (needControl()) return; infra.deleteMessage(dm[1], dm[2]); return send(res, 200, { ok: true }); }
+
+  // Backups > Plan (control only, JSON only like every other change): save, turn on/off, overwrite a hand-edited
+  // managed job. The agent that manages the backup server carries it out on its next sync.
+  if (p === '/api/backup-plan' && method === 'PUT') {
+    if (needControl() || needJson()) return;
+    const body = await readBody(req, 64 * 1024);
+    return send(res, 200, infra.saveBackupPlan(body.plan, user.email || user.name || 'admin'));
+  }
+  if (p === '/api/backup-plan/state' && method === 'POST') {
+    if (needControl() || needJson()) return;
+    const body = await readBody(req, 4096);
+    if (typeof body.enabled !== 'boolean') return send(res, 400, { error: 'enabled must be true or false' });
+    return send(res, 200, infra.setBackupPlanEnabled(body.enabled, user.email || user.name || 'admin'));
+  }
+  if (p === '/api/backup-plan/overwrite' && method === 'POST') {
+    if (needControl() || needJson()) return;
+    const body = await readBody(req, 4096);
+    return send(res, 200, infra.overwriteManagedJob(String(body.job || ''), user.email || user.name || 'admin'));
+  }
 
   const im = p.match(/^\/api\/infra\/([A-Za-z0-9_-]{1,40})\/(decision|tasks|actions|policy)(?:\/([a-f0-9]{12})\/cancel)?$/);
   if (im) {

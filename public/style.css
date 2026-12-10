@@ -847,3 +847,23 @@ a.head-status:hover { filter: brightness(.95); }
 .ct-jobs .tl-next div { white-space: nowrap; }
 .ct-jobs .tl-guests { max-width: 320px; }
 .small { font-size: 12px; }
+
+/* Backups > Plan */
+.plan-card .pill.on { background: var(--up-soft); color: var(--up); }
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px 22px; margin: 10px 0; }
+.plan-f label { display: block; margin: 3px 0; }
+.plan-k { font-weight: 600; margin-bottom: 4px; }
+.plan-src { margin-top: 4px; }
+.plan-guests { margin: 4px 0; max-height: 260px; overflow: auto; }
+.plan-guest { font-size: 13px; }
+.plan-min { width: 64px; }
+.plan-keep { display: inline-block !important; margin-right: 10px !important; }
+.plan-keep input { width: 64px; }
+.plan-preview { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 8px 0; font-size: 13px; }
+.plan-preview ul { margin: 4px 0 6px 18px; padding: 0; }
+.plan-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.plan-f input[type=radio], .plan-f input[type=checkbox] { display: inline-block; width: auto; margin: 0 6px 0 0; vertical-align: middle; }
+.plan-f select:not([data-pf=hours]), .plan-f input[type=text] { max-width: 260px; }
+.plan-f select[data-pf=hours] { display: inline-block; width: auto; }
+.plan-f label input[type=number], .plan-f label select { display: inline-block; }
+.plan-card { margin-top: 18px; }
