@@ -24,6 +24,7 @@ const { HOST_RE } = require('./lib/checks');
 const { PeerHub } = require('./lib/peers');
 const { mergeMonitors } = require('./lib/sync');
 const { Infra } = require('./lib/infra');
+const { backupView } = require('./lib/backups');
 const { OAuthStore, DEFAULT_REDIRECTS } = require('./lib/oauth');
 const { Connector } = require('./lib/connector');
 const { createTools } = require('./lib/mcp');
@@ -930,7 +931,8 @@ async function handleApi(req, res, url) {
   // it names hosts, containers and IPs, and lets you send the agents work.
   if (p === '/api/infra' && method === 'GET') {
     if (needAuth()) return;
-    return send(res, 200, { agents: infra.summary(), services: infra.services(), core: infra.coreSummary(), chats: infra.chatList(), updateLease: infra.leaseInfo(), agentAccess: store.settings.agentAccess || '', serverTime: Date.now() });
+    const agents = infra.summary();
+    return send(res, 200, { agents, backups: backupView(agents), services: infra.services(), core: infra.coreSummary(), chats: infra.chatList(), updateLease: infra.leaseInfo(), agentAccess: store.settings.agentAccess || '', serverTime: Date.now() });
   }
 
   // WebManager's status feed: signed-in only (like /api/infra), whatever PUBLIC_DASHBOARD says. Never part of

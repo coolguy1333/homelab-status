@@ -271,7 +271,16 @@ test('get_backups', async () => {
   const { run } = setup();
   const b = await run('get_backups', { agent: 'connector1' });
   assert.deepEqual(keys(b), ['failed_runs', 'jobs', 'last_backups', 'stale_backups', 'unreachable_storage']);
-  assert.deepEqual(b.jobs, [{ agent: 'connector1', id: 'backup-1', schedule: '02:00', storage: 'pbs', enabled: true }]);
+  assert.equal(b.jobs.length, 1);
+  assert.deepEqual(keys(b.jobs[0]), ['enabled', 'guests', 'hosts', 'id', 'last_runs', 'managed', 'mode', 'name', 'next_runs', 'retention',
+    'schedule', 'schedule_text', 'source', 'storage', 'time_zone']);
+  assert.deepEqual([b.jobs[0].id, b.jobs[0].source, b.jobs[0].schedule, b.jobs[0].storage, b.jobs[0].enabled, b.jobs[0].hosts],
+    ['backup-1', 'cluster', '02:00', 'pbs', true, ['GOD']]);
+  assert.deepEqual(b.jobs[0].guests.map(g => g.vmid), [200, 201]);
+  // Both agents report the same cluster-wide job: it is listed once, with both hosts (it used to be listed twice).
+  const all = await run('get_backups');
+  assert.equal(all.jobs.length, 1);
+  assert.deepEqual(all.jobs[0].hosts, ['GOD', 'HELP']);
   assert.equal(b.last_backups.length, 6);
   assert.deepEqual(keys(b.last_backups[0]), ['agent', 'at', 'name', 'size', 'verified', 'vmid']);
   assert.deepEqual(b.failed_runs.map(r => r.vmid), [201]);
