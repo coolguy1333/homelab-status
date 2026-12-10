@@ -99,3 +99,11 @@ test('disabled jobs are listed but not drawn', () => {
   assert.equal(v.jobs[0].enabled, false);
   assert.equal(v.timeline.rows.length, 0);
 });
+
+test('an agent before 1.25 (only nextRun, no words) still shows its next run', () => {
+  const old = { id: 'backup-1', schedule: '02:00', storage: 'pbs', enabled: true, covers: [200], nextRun: firstRun };
+  const [j] = jobsView([agent('c1', 'GOD', [old])]);
+  assert.deepEqual(j.nextRuns, [firstRun]);
+  assert.equal(j.oldAgent, true);
+  assert.equal(backupView([agent('c1', 'GOD', [old])], NOW).timeline.rows[0].runs[0].t, firstRun);
+});
