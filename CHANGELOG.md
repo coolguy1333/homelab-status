@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.30.0](https://github.com/coolguy1333/homelab-status/compare/v2.29.2...v2.30.0) (2026-12-10)
+
+
+### Features
+
+* backup plan so homelab status can run the backups ([42e271e](https://github.com/coolguy1333/homelab-status/commit/42e271e5dfb650e7f9c8bcba0287ad975a321e35))
+* backup plan so homelab status can run the backups (off by default) ([f9e6355](https://github.com/coolguy1333/homelab-status/commit/f9e6355ff77336ed0a77b89a1b648e33235fbc18))
+
+
+### Bug Fixes
+
+* **agent:** use the host's time zone for schedules unless the event names one ([ba1669c](https://github.com/coolguy1333/homelab-status/commit/ba1669cdd9934920dda1c9bb5595039cb380309b))
+* **backups:** keep showing jobs from agents before 1.25 until they are updated ([ba19d0e](https://github.com/coolguy1333/homelab-status/commit/ba19d0edce63462729bcd51acd755e1453f104f1))
+* **backups:** show every backup job once with its schedule, next runs and timeline ([dec7504](https://github.com/coolguy1333/homelab-status/commit/dec750444885e48ca062fa4d1532518c7a130a0b))
+* show every backup job once with its schedule, next runs and timeline ([9ae6b42](https://github.com/coolguy1333/homelab-status/commit/9ae6b42abc3567113fd4ce76f0288f52042923cd))
+
 ## [2.29.2](https://github.com/coolguy1333/homelab-status/compare/v2.29.1...v2.29.2) (2026-12-10)
 
 
