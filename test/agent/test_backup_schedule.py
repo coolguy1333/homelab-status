@@ -119,6 +119,17 @@ vzdump-backup-a3e86d23-5112\t{"msg":"OK","state":"stopped","upid":"UPID:GOD:0013
         self.hl = load()
         self.now = datetime(2026, 12, 10, 12, 10, tzinfo=timezone.utc)
 
+    def test_upid_start_on_both_kinds_of_server(self):
+        # Proxmox VE: start time is field 4. The backup server has its task number there and the start in field 5
+        # (read as field 4 it showed prune/verify jobs as last run in 1970, taking 57 years).
+        self.assertEqual(self.hl.upid_start("UPID:GOD:00131256:014E751E:6B1A9446:vzdump::root@pam:"), 0x6B1A9446 * 1000)
+        self.assertEqual(self.hl.upid_start("UPID:GOD:00131256:014E751E:6B1A9446:vzdump:212:root@pam:"), 0x6B1A9446 * 1000)
+        self.assertEqual(self.hl.upid_start("UPID:holy:000003D6:00000452:000001B2:6B1C7E08:prunejob:WD\\x2d8tb:root@pam:"),
+                         0x6B1C7E08 * 1000)
+        self.assertEqual(self.hl.upid_start("UPID:holy:000003D6:00000452:000001C0:6B1C8C20:verificationjob:v\\x2dbda203d3\\x2d391e:root@pam:"),
+                         0x6B1C8C20 * 1000)
+        self.assertIsNone(self.hl.upid_start("nonsense"))
+
     def test_parse_and_list(self):
         mk = self.hl.parse_makers(self.PROBE)
         self.assertEqual(mk["jobstate"], {"backup-a3e86d23-5112": "UPID:GOD:00131256:014E751E:6B1A9446:vzdump::root@pam:"})
