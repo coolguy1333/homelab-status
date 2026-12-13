@@ -30,10 +30,11 @@ function setup({ ha = true, haRole = (n, x) => x, haCluster = (n, x) => x, ...op
   return { tools, run, store, infra };
 }
 
-test('17 tools, all read-only, with short descriptions and closed schemas', () => {
+test('18 tools, all read-only, with short descriptions and closed schemas', () => {
   const { tools } = setup();
   assert.deepEqual(tools.map(t => t.name), ['get_overview', 'list_monitors', 'get_monitor', 'list_agents', 'list_containers', 'list_vms', 'list_approvals',
-    'list_update_runs', 'get_update_run', 'get_backups', 'list_events', 'get_agent_logs', 'get_claude_usage', 'list_services', 'get_ha_status', 'get_webmanager', 'get_local_ci']);
+    'list_update_runs', 'get_update_run', 'get_backups', 'list_events', 'get_agent_logs', 'get_claude_usage', 'list_services', 'get_ha_status', 'get_webmanager', 'get_local_ci',
+    'list_schedule']);
   for (const t of tools) {
     assert.ok(t.description.length > 20 && t.description.length < 260, t.name);
     assert.equal(t.inputSchema.type, 'object');
@@ -373,4 +374,46 @@ test('no secret appears in any tool output', async () => {
   for (const [name, s] of Object.entries(fx.SECRETS)) assert.ok(!all.includes(s), `${name} leaked`);
   assert.ok(!/SECRET/.test(all), 'something marked SECRET leaked');
   assert.ok(!/hs_(at|rt|code)_/.test(all));
+});
+
+test('list_schedule: window, filters, overlaps, and commands only for people who may control', async () => {
+  const dir = fx.tmpDir();
+  fx.writeFixtures(dir);
+  const store = new Store(dir);
+  const infra = new Infra(dir, null);
+  const { buildSchedule } = require('../lib/schedule');
+  const now = Date.now();
+  infra.storeSchedule('connector1', { t: now, jobs: [
+    { id: 'host|cron:a', kind: 'cron', type: 'cron', name: 'backup-db.sh', host: 'GOD', where: 'GOD', schedule: '*/10 * * * *', scheduleText: 'every 10 minutes', parsed: true, tz: 'UTC', command: '/usr/local/bin/backup-db.sh --password=***', user: 'root' },
+    { id: 'guest:200|cron:b', kind: 'container', type: 'cron', name: 'poll.sh', host: 'GOD', where: 'web (200)', guest: { vmid: 200, name: 'web' }, schedule: '0 * * * *', scheduleText: 'every hour', parsed: true, tz: 'UTC' },
+  ] });
+  const schedule = opts => buildSchedule({ agents: Object.entries(infra.data.agents).map(([name, a]) => ({ name, ...a })), scans: infra.scheduleScans() }, opts);
+  const admin = { email: 'owner@example.com' }, viewer = { email: 'viewer@example.com' };
+  const tools = createTools({ store, infra, version: '9.9.9', schedule, canSeeCommands: who => Boolean(who && who.email === admin.email) });
+  const t = tools.find(x => x.name === 'list_schedule');
+  const all = await t.run({}, admin);
+  assert.deepEqual(keys(all), ['from', 'jobs', 'not_read', 'overlaps', 'time_zone', 'to']);
+  assert.ok(ISO.test(all.from) && ISO.test(all.to));
+  const db = all.jobs.items.find(j => j.name === 'backup-db.sh');
+  assert.equal(db.command, '/usr/local/bin/backup-db.sh --password=***');
+  assert.equal(db.user, 'root');
+  assert.ok(db.next_runs.length > 0 && db.next_runs.every(isoOrNull));
+  assert.ok(db.runs_in_window_total >= 144);                    // every 10 minutes for 24 h
+  const asViewer = await t.run({}, viewer);
+  assert.ok(asViewer.jobs.items.every(j => !('command' in j) && !('user' in j)));
+  assert.ok(!JSON.stringify(asViewer).includes('backup-db.sh --password'));
+  // filters
+  const ct = await t.run({ kind: 'container' }, admin);
+  assert.deepEqual(ct.jobs.items.map(j => j.name), ['poll.sh']);
+  assert.deepEqual(ct.jobs.items[0].container, { vmid: 200, name: 'web' });
+  assert.deepEqual((await t.run({ host: 'web' }, admin)).jobs.items.map(j => j.name), ['poll.sh']);
+  await assert.rejects(t.run({ host: 'nowhere' }, admin), ToolError);
+  await assert.rejects(t.run({ kind: 'rootkit' }, admin), ToolError);
+  // the window: at most 1 day back and 8 days long
+  const w = await t.run({ from: new Date(now - 30 * 86400e3).toISOString(), to: new Date(now + 60 * 86400e3).toISOString() }, admin);
+  assert.ok(Date.parse(w.from) >= now - 86400e3 - 5000);
+  assert.ok(Date.parse(w.to) - Date.parse(w.from) <= 8 * 86400e3);
+  await assert.rejects(t.run({ from: new Date(now + 3600e3).toISOString(), to: new Date(now).toISOString() }, admin), ToolError);
+  // agents that send no scan are named
+  assert.ok(all.not_read.some(s => s.agent === 'connector2' && /needs 1\.26/.test(s.note)));
 });
