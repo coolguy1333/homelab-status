@@ -1529,7 +1529,7 @@ def cron_rows(p, scope, now=None):
         hist = [{"t": t, "end": None, "status": None} for t, u, c in p["cronlog"] if c.strip() == cmd.strip()][-10:]
         rows.append({
             "id": f"{scope['key']}|cron:{src}:{hashlib.sha1(ln.encode()).hexdigest()[:6]}", "type": "cron", "unit": None, "service": None,
-            "name": redact(_cron_name(cmd)), "schedule": sched,
+            "name": redact(_cron_name(redact(cmd))), "schedule": sched,
             "scheduleText": "at boot" if sched == "@reboot" else describe_calendar(spec) if spec else None,
             "parsed": bool(spec), "tz": getattr(tz, "key", None), "everySec": None, "randomSec": None, "enabled": True,
             "command": redact(cmd)[:400], "user": user, "source": src,
@@ -1545,7 +1545,7 @@ def cron_rows(p, scope, now=None):
             last = {"t": int(datetime.strptime(d["anacronDay"], "%Y%m%d").replace(tzinfo=tz).timestamp() * 1000), "end": None,
                     "status": None, "dayOnly": True}
         hist = [{"t": t, "end": None, "status": None} for t, u, c in p["cronlog"] if d["dir"] in c][-10:]
-        text = (f"{period}, by anacron (once a {period[:-2] if period.endswith('ly') else period}, when the machine is up)"
+        text = (f"{period}, by anacron (once a {({'daily': 'day', 'weekly': 'week', 'monthly': 'month', 'yearly': 'year'}).get(period, period)}, when the machine is up)"
                 if by_anacron else describe_calendar(spec) if spec else None)
         rows.append({
             "id": f"{scope['key']}|crondir:{d['dir']}", "type": "cron-dir", "unit": None, "service": None,
@@ -1581,6 +1581,8 @@ def _cron_name(cmd):
             return (cmd or "cron job").strip()[:80]
     prog = words[0].rsplit("/", 1)[-1]
     arg = next((w for w in words[1:] if not w.startswith("-")), "")
+    if re.search(r"[:@*]", arg):      # "-u user:pass", an address or a redacted value: never part of the name
+        arg = ""
     if prog in ("sh", "bash", "python", "python3", "perl", "php", "node", "run-parts") and arg:
         return f"{prog} {arg.rsplit('/', 1)[-1]}"[:80]
     return f"{prog} {arg}".strip()[:80] if arg and len(arg) < 40 and "/" not in arg and "=" not in arg else prog[:80]
@@ -1601,6 +1603,9 @@ def scan_rows(out, scope, now=None):
         r["kind"] = "container" if scope["kind"] == "guest" else ("backup" if heavy else r["type"].replace("cron-dir", "cron"))
         if scope["kind"] == "host" and heavy and r["type"] == "timer":
             r["backupId"] = f"timer:{r['unit']}"   # also on the Backups page: the dashboard lists it once
+        for k in ("name", "command", "source", "unit", "service"):   # nothing leaves unredacted
+            if isinstance(r.get(k), str):
+                r[k] = redact(r[k])
     return rows, p.get("tz")
 
 

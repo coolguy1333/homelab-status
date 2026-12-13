@@ -7,6 +7,7 @@
   <meta name="description" content="Homelab status: hosts, containers, updates, backups and uptime">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <script src="schedule-core.js" defer></script>
   <script src="dashboard.js" defer></script>
   <script src="app.js" defer></script>
 </head>
@@ -31,6 +32,7 @@
       <a href="#containers" data-view="containers"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></span><span class="nl">CTs &amp; VMs</span><span class="nb" data-badge="containers"></span></a>
       <a href="#updates" data-view="updates"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-3.9M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.9 3.9M20 20v-4h-4"/></svg></span><span class="nl">Updates</span><span class="nb" data-badge="updates"></span></a>
       <a href="#backups" data-view="backups"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="2.5"/><path d="M4 5.5v6c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-6M4 11.5v6c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-6"/></svg></span><span class="nl">Backups</span><span class="nb" data-badge="backups"></span></a>
+      <a href="#schedule" data-view="schedule"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4M12 13v3l2 1.5"/></svg></span><span class="nl">Schedule</span><span class="nb" data-badge="schedule"></span></a>
       <a href="#uptime" data-view="uptime"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></span><span class="nl">Uptime</span><span class="nb" data-badge="uptime"></span></a>
       <a href="#webmanager" data-view="webmanager" hidden><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg></span><span class="nl">WebManager</span><span class="nb" data-badge="webmanager"></span></a>
       <a href="#ci" data-view="ci"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M6 8.5v7M8.5 6h3a4 4 0 0 1 4 4v-.5M15.5 13.5v.5a4 4 0 0 1-4 4h-3"/></svg></span><span class="nl">Local CI</span><span class="nb" data-badge="ci"></span></a>
@@ -57,6 +59,7 @@
       <section class="view" data-view="containers" hidden><div id="v-containers"></div></section>
       <section class="view" data-view="updates" hidden><div id="v-updates"></div></section>
       <section class="view" data-view="backups" hidden><div id="v-backups"></div></section>
+      <section class="view" data-view="schedule" hidden><div id="v-schedule"></div></section>
       <section class="view" data-view="webmanager" hidden><div id="v-webmanager"></div></section>
       <section class="view" data-view="ci" hidden><div id="v-ci"></div></section>
       <section class="view" data-view="ask" hidden><div id="v-ask"></div></section>
