@@ -48,6 +48,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false   # the shared runner keeps its workspace: no token left in .git/config
       - uses: wagoid/commitlint-github-action@v6
         with:
           configFile: .commitlintrc.json

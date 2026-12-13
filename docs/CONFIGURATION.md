@@ -225,10 +225,10 @@ installed (`npm ci --omit=dev`; um-update does it, it needs `npm` on the contain
 and **Bot Fight Mode** block Claude's connector: turn them off for the zone, or add IP Access rules allowing
 Anthropic's outbound ranges **160.79.104.0/21** and **153.61.208.0/20**.
 
-**What it can see** (17 tools, all `readOnlyHint`): `get_overview` (the Overview's needs-attention list and counts,
+**What it can see** (18 tools, all `readOnlyHint`): `get_overview` (the Overview's needs-attention list and counts,
 version, HA role), `list_monitors`, `get_monitor`, `list_agents`, `list_containers`, `list_vms`, `list_approvals`,
 `list_update_runs`, `get_update_run`, `get_backups`, `list_events`, `get_agent_logs`, `get_claude_usage`,
-`list_services`, `get_ha_status`, `get_webmanager`, `get_local_ci`. Details in [API.md](API.md#claude-connector-mcp). There are no write tools: it
+`list_services`, `get_ha_status`, `get_webmanager`, `get_local_ci`, `list_schedule` (every timed job, as on the Schedule tab). Details in [API.md](API.md#claude-connector-mcp). There are no write tools: it
 can't approve, update, restart or ask the agents anything.
 
 **What it never sees:** agent tokens, `ADMIN_PASSWORD`, `PEER_TOKEN`, `WEBMANAGER_STATUS_TOKEN`, webhook URLs, sign-in or OAuth data, and the

@@ -215,6 +215,9 @@ class Probe(unittest.TestCase):
         daily = c["@daily root"]
         self.assertEqual(daily["scheduleText"], "daily at 00:00")
         self.assertNotIn("p4ssw0rd", daily["command"])
+        self.assertEqual(daily["name"], "curl")                     # "-u user:pass" is not taken as the job's name
+        self.assertNotIn("p4ssw0rd", json.dumps(self.rows))          # nor anywhere else in what is sent
+        self.assertNotIn("S3cretPass", json.dumps(self.rows))
         hourly = c["@hourly www-data"]                              # /etc/cron.d: user column after @hourly
         self.assertEqual(hourly["command"], "php /var/www/cron.php")
         self.assertEqual(hourly["scheduleText"], "every hour, on the hour")
