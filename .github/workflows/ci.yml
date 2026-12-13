@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # the shared runner keeps its workspace: no token left in .git/config
       - uses: actions/setup-node@v4
         with:
           node-version: 22
