@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.25.1"
+VERSION = "1.26.0"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -1165,6 +1165,562 @@ def other_backup_makers(makers, tz, names, now=None):
     return out
 
 
+# ------------------------------------------------------------------ every timed job (the dashboard's Schedule tab)
+# Read only. SCHEDULE_PROBE lists what runs on a timer on one machine: systemd timers (with their next and last run,
+# the service each starts and its command), cron entries (root's crontab, /etc/crontab, /etc/cron.d/*, busybox's
+# /etc/crontabs/root) and the cron.hourly/daily/weekly/monthly folders (one row each). It also reads the last runs
+# from the journal (systemd's own "starting / finished / failed" messages for those services) and cron's log.
+# Nothing is written anywhere. It runs on the Proxmox host, on the backup server (only the agent that manages it),
+# and inside every running LXC container (pct exec, SCHEDULE_GUEST_TIMEOUT s each; config schedule_scan_guests).
+# VMs are never read. The scan runs when discovery does (every 1-2 hours) and is sent with the next report.
+SCHEDULE_PROBE = r"""
+echo "== tz"
+{ timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || readlink /etc/localtime 2>/dev/null; } | head -1
+echo "== now"; date +%s
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+  echo "== timers-json"
+  systemctl list-timers --all --output=json --no-pager 2>/dev/null | head -c 300000; echo
+  echo "== timers"
+  systemctl list-timers --all --plain --no-legend --no-pager 2>/dev/null | awk '{print $(NF-1), $NF}' | while read -r t s; do
+    case "$t" in *.timer) ;; *) continue ;; esac
+    echo "-- $t $s"
+    P=TimersCalendar,TimersMonotonic,NextElapseUSecRealtime,LastTriggerUSec,RandomizedDelayUSec,Persistent,UnitFileState,ActiveState,Description
+    systemctl show --timestamp=unix -p "$P" "$t" 2>/dev/null || systemctl show -p "$P" "$t" 2>/dev/null
+    echo "--- $s"
+    Q=ExecStart,ExecMainStartTimestamp,ExecMainExitTimestamp,Result,Description,User
+    systemctl show --timestamp=unix -p "$Q" "$s" 2>/dev/null || systemctl show -p "$Q" "$s" 2>/dev/null
+  done
+  echo "== journal"
+  svcs=$(systemctl list-timers --all --plain --no-legend --no-pager 2>/dev/null | awk '{print $NF}' | sed 's/[.]/\\./g' | paste -sd'|' -)
+  [ -n "$svcs" ] && journalctl -q --no-pager -o json --output-fields=UNIT,MESSAGE_ID,JOB_RESULT --since=-8d \
+    MESSAGE_ID=7d4958e842da4a758f6c1cdc7b36dcc5 MESSAGE_ID=39f53479d3a045ac8e11786248231fbf MESSAGE_ID=be02cf6855d2428ba40df7e9d022f03d 2>/dev/null \
+    | grep -E "\"UNIT\" *: *\"($svcs)\"" | tail -n 3000
+fi
+echo "== cron"
+crontab -l 2>/dev/null | sed 's/^/crontab:/'
+for f in /etc/crontab /etc/cron.d/* /etc/crontabs/root; do
+  [ -f "$f" ] || continue
+  [ "$(readlink -f "$f")" = /etc/pve/vzdump.cron ] && continue
+  sed "s|^|$f:|" "$f" 2>/dev/null
+done
+echo "== crondirs"
+for d in /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly /etc/periodic/15min /etc/periodic/hourly /etc/periodic/daily /etc/periodic/weekly /etc/periodic/monthly; do
+  [ -d "$d" ] || continue
+  printf 'D\t%s\t%s\t%s\n' "$d" "$(ls -1 "$d" 2>/dev/null | grep -v '^\.' | tr '\n' ' ')" "$(cat "/var/spool/anacron/${d##*/}" 2>/dev/null)"
+done
+command -v anacron >/dev/null 2>&1 && echo "anacron"
+echo "== cronlog"
+command -v journalctl >/dev/null 2>&1 && journalctl -q --no-pager --since=-8d -o short-unix SYSLOG_IDENTIFIER=CRON 2>/dev/null | grep ' CMD (' | tail -n 2000
+echo "== end"
+"""
+
+SCHEDULE_GUEST_TIMEOUT = 20      # seconds per container (pct exec); a container that doesn't answer is skipped
+SCHEDULE_HORIZON_DAYS = 8        # runs sent for the 7-day timeline
+SCHEDULE_MAX_RUNS = 120          # per job; a job that runs more often sends its period instead (periodMs)
+SCHEDULE_MAX_JOBS = 1000
+SCHEDULE_MAX_BYTES = 350_000     # the scan's JSON in a report; trimmed (runs first, then guests) to stay under
+MSG_START, MSG_DONE, MSG_FAIL = "7d4958e842da4a758f6c1cdc7b36dcc5", "39f53479d3a045ac8e11786248231fbf", "be02cf6855d2428ba40df7e9d022f03d"
+
+# ---- secrets never leave the agent
+# Cron lines and unit commands can hold passwords, tokens and keys (e.g. "curl -u admin:pw https://...",
+# "PBS_PASSWORD=... proxmox-backup-client", "mysqldump -psecret"). Everything sent for the Schedule tab goes
+# through redact() first.
+_SECRET_WORDS = (r"password|passwd|passphrase|pwd|pass|secret|token|api[_-]?key|apikey|access[_-]?key|secret[_-]?key|"
+                 r"private[_-]?key|client[_-]?secret|credentials?|auth|authorization|bearer|cookie|session|sig|signature|key")
+_REDACT = [
+    # user:password@ (or a token as the user) in URLs
+    (re.compile(r"(\b[a-z][a-z0-9+.-]*://)[^/\s:@'\"]+:[^/\s@'\"]+@", re.I), r"\1***:***@"),
+    (re.compile(r"(\b[a-z][a-z0-9+.-]*://)[A-Za-z0-9_\-.~%]{20,}@", re.I), r"\1***@"),
+    # query parameters
+    (re.compile(r"([?&](?:" + _SECRET_WORDS + r"|access_token|refresh_token|code)=)[^&\s'\"]+", re.I), r"\1***"),
+    # Authorization headers and bearer tokens
+    (re.compile(r"((?:authorization|proxy-authorization)\s*[:=]\s*(?:bearer|basic|token|digest)?\s*)[^\s'\"]+", re.I), r"\1***"),
+    (re.compile(r"(\b(?:bearer|basic|token)\s+)[A-Za-z0-9._~+/=-]{8,}", re.I), r"\1***"),
+    # curl -u user:password / --user user:password
+    (re.compile(r"((?:^|\s)(?:-u|--user|--proxy-user)\s+['\"]?[^\s:'\"]+:)[^\s'\"]+", re.I), r"\1***"),
+    # mysql -psecret (the password glued to -p)
+    (re.compile(r"(\bmysql(?:dump|admin)?\b[^\n|;&]*?\s-p)(?=[^\s-])\S+", re.I), r"\1***"),
+    # --password secret / --token=secret / -password secret
+    (re.compile(r"((?:^|\s)--?(?:[a-z0-9]+-)*(?:" + _SECRET_WORDS + r")(?:-[a-z0-9]+)*(?:\s+|=))(?!-)('[^']*'|\"[^\"]*\"|\S+)", re.I), r"\1***"),
+    # KEY=value, key: value, "token": "..." (a secret word as its own part of the name)
+    (re.compile(r"((?:^|[\s'\"{,;(])[A-Za-z0-9_.-]*?(?<![A-Za-z0-9])(?:" + _SECRET_WORDS + r")(?![A-Za-z0-9])[A-Za-z0-9_.-]*['\"]?\s*[=:]\s*)"
+                r"('[^']*'|\"[^\"]*\"|[^\s,;)}]+)", re.I), r"\1***"),
+    # well-known token formats, and long random-looking strings
+    (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|"
+                r"sk-[A-Za-z0-9_-]{20,}|glpat-[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})"), "***"),
+    (re.compile(r"(?<![A-Za-z0-9/._-])[A-Fa-f0-9]{32,}(?![A-Za-z0-9/._-])"), "***"),
+    (re.compile(r"(?<![A-Za-z0-9/._=-])(?=[A-Za-z0-9+/_-]*[0-9])(?=[A-Za-z0-9+/_-]*[a-z])(?=[A-Za-z0-9+/_-]*[A-Z])[A-Za-z0-9+/_-]{40,}={0,2}(?![A-Za-z0-9/._-])"), "***"),
+]
+
+
+def redact(text):
+    """text with anything that looks like a password, token, key or credentials replaced by ***."""
+    if not text:
+        return text
+    out = str(text)
+    for rx, rep in _REDACT:
+        out = rx.sub(rep, out)
+    return out
+
+
+# ---- parsing the probe
+def parse_timespan(v):
+    """A systemd time span ("1d", "15min", "1h 30min", "1w 2d", "500ms", "0") -> seconds, or None."""
+    units = {"us": 1e-6, "usec": 1e-6, "ms": 1e-3, "msec": 1e-3, "s": 1, "sec": 1, "second": 1, "seconds": 1,
+             "m": 60, "min": 60, "minute": 60, "minutes": 60, "h": 3600, "hr": 3600, "hour": 3600, "hours": 3600,
+             "d": 86400, "day": 86400, "days": 86400, "w": 604800, "week": 604800, "weeks": 604800,
+             "M": 2629800, "month": 2629800, "months": 2629800, "y": 31557600, "year": 31557600, "years": 31557600}
+    s = str(v or "").strip()
+    if not s:
+        return None
+    if re.fullmatch(r"\d+(\.\d+)?", s):
+        return float(s)
+    total, found = 0.0, False
+    for num, unit in re.findall(r"(\d+(?:\.\d+)?)\s*([A-Za-z]+)", s):
+        if unit not in units and unit.lower() not in units:
+            return None
+        total += float(num) * units.get(unit, units.get(unit.lower()))
+        found = True
+    return total if found else None
+
+
+def parse_systemd_time(v, tz=None):
+    """A systemd timestamp: "@1734079261" (--timestamp=unix), "Sat 2026-12-13 06:00:00 UTC", "n/a", "0" -> ms or None.
+    A local zone abbreviation (CST, CEST, ...) is read in tz (the machine's own zone)."""
+    from datetime import datetime, timezone
+    s = str(v or "").strip()
+    if not s or s in ("n/a", "0") or s.startswith("0 "):
+        return None
+    if s.startswith("@"):
+        s = s[1:]
+        return int(float(s) * 1000) if re.fullmatch(r"\d+(\.\d+)?", s) else None
+    m = re.search(r"(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\s+(\S+))?", s)
+    if not m:
+        return None
+    try:
+        dt = datetime.strptime(f"{m.group(1)} {m.group(2)}", "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    abbr = (m.group(3) or "").upper()
+    if abbr in ("UTC", "GMT", "Z") or not tz:
+        return int(dt.replace(tzinfo=timezone.utc).timestamp() * 1000)
+    return int(dt.replace(tzinfo=tz).timestamp() * 1000)
+
+
+def parse_schedule_probe(out):
+    """SCHEDULE_PROBE's output -> {"tz", "now", "timers": [...], "cron": [(source, line)], "dirs": [...],
+    "anacron": bool, "journal": {unit: [run]}, "cronlog": [(t_ms, user, command)]}."""
+    res = {"tz": None, "now": None, "timers": [], "cron": [], "dirs": [], "anacron": False, "journal": {}, "cronlog": [],
+           "json": {}}
+    sec, cur, part, raw_json, events = None, None, None, [], []
+    for line in (out or "").splitlines():
+        if line.startswith("== "):
+            sec = line[3:].strip()
+            continue
+        if sec == "tz" and line.strip() and not res["tz"]:
+            name = line.strip().split("zoneinfo/")[-1]
+            res["tz"] = name if re.fullmatch(r"[A-Za-z0-9_+./-]{1,60}", name) else None
+        elif sec == "now" and line.strip().isdigit():
+            res["now"] = int(line.strip()) * 1000
+        elif sec == "timers-json":
+            raw_json.append(line)
+        elif sec == "timers":
+            if line.startswith("-- "):
+                t, _, s = line[3:].partition(" ")
+                cur = {"timer": t.strip(), "service": s.strip(), "t": {}, "s": {}}
+                res["timers"].append(cur)
+                part = "t"
+            elif line.startswith("--- ") and cur:
+                part = "s"
+            elif cur and "=" in line:
+                k, _, v = line.partition("=")
+                # ExecStart can be listed more than once (several commands): keep them all
+                cur[part][k] = (cur[part][k] + "\n" + v) if k in cur[part] and k == "ExecStart" else v
+        elif sec == "journal" and line.startswith("{"):
+            try:
+                events.append(json.loads(line))
+            except ValueError:
+                pass
+        elif sec == "cron" and line.strip():
+            src, _, rest = line.partition(":")
+            res["cron"].append((src, rest.rstrip()))
+        elif sec == "crondirs":
+            if line.startswith("D\t"):
+                f = (line.split("\t") + ["", "", ""])[1:4]
+                res["dirs"].append({"dir": f[0], "scripts": f[1].split(), "anacronDay": f[2].strip() or None})
+            elif line.strip() == "anacron":
+                res["anacron"] = True
+        elif sec == "cronlog":
+            m = re.match(r"^(\d+)(?:\.\d+)?\s+\S+\s+CRON\[\d+\]:\s+\(([^)]*)\)\s+CMD\s+\((.*)\)\s*$", line)
+            if m:
+                res["cronlog"].append((int(m.group(1)) * 1000, m.group(2), m.group(3)))
+    try:
+        data = json.loads("\n".join(raw_json).strip() or "[]")
+        for x in data if isinstance(data, list) else []:
+            if isinstance(x, dict) and x.get("unit"):
+                us = lambda v: int(v) // 1000 if isinstance(v, (int, float)) and v > 0 else None
+                res["json"][x["unit"]] = {"next": us(x.get("next")), "last": us(x.get("last"))}
+    except ValueError:
+        pass
+    res["journal"] = journal_runs(events)
+    return res
+
+
+def journal_runs(events):
+    """systemd's starting/finished/failed messages -> {unit: [{"t", "end", "status"}] (oldest first, last 10)}."""
+    out, open_ = {}, {}
+    rows = []
+    for e in events:
+        unit, mid = e.get("UNIT"), e.get("MESSAGE_ID")
+        try:
+            t = int(e.get("__REALTIME_TIMESTAMP")) // 1000
+        except (TypeError, ValueError):
+            continue
+        if unit and mid:
+            rows.append((t, unit, mid, e.get("JOB_RESULT")))
+    for t, unit, mid, res in sorted(rows):
+        runs = out.setdefault(unit, [])
+        if mid == MSG_START:
+            open_[unit] = t
+        elif mid == MSG_DONE:
+            st = open_.pop(unit, None)
+            runs.append({"t": st or t, "end": t if st else None, "status": "OK" if res in (None, "done") else res})
+        elif mid == MSG_FAIL:
+            st = open_.pop(unit, None)
+            runs.append({"t": st or t, "end": t if st else None, "status": "failed"})
+    for unit, st in open_.items():   # started and not finished yet: running now
+        out.setdefault(unit, []).append({"t": st, "end": None, "status": "running"})
+    return {u: r[-10:] for u, r in out.items() if r}
+
+
+# ---- rows
+def _runs(specs, tz, now, first=None):
+    """nextRuns (10), runs (the next SCHEDULE_HORIZON_DAYS, at most SCHEDULE_MAX_RUNS) and periodMs (set when the
+    runs are evenly spaced, so the dashboard can draw a job that runs more often than SCHEDULE_MAX_RUNS)."""
+    from datetime import datetime, timezone, timedelta
+    if not specs or not tz:
+        return {"nextRuns": [first] if first else [], "runs": [first] if first else [], "periodMs": None}
+    after = datetime.fromtimestamp(now / 1000, timezone.utc)
+    end = after + timedelta(days=SCHEDULE_HORIZON_DAYS)
+    times = set()
+    for spec in specs:
+        for t in calendar_next(spec, after, SCHEDULE_MAX_RUNS + 1, tz, max_days=SCHEDULE_HORIZON_DAYS + 1):
+            if t <= end:
+                times.add(int(t.timestamp() * 1000))
+    runs = sorted(times)
+    if first:   # systemd's own next run first (it includes any random delay); calendar runs after it
+        runs = [first] + [t for t in runs if t > first]
+    gaps = {b - a for a, b in zip(runs, runs[1:])}
+    period = gaps.pop() if len(gaps) == 1 else None
+    return {"nextRuns": runs[:10], "runs": runs[:SCHEDULE_MAX_RUNS], "periodMs": period}
+
+
+def _cmd_from_exec(v):
+    """ExecStart ("{ path=/usr/bin/x ; argv[]=/usr/bin/x --flag ; ignore_errors=no ; ... }") -> the command line."""
+    cmds = re.findall(r"argv\[\]=(.*?)\s*;\s*(?:ignore_errors|flags)=", v or "")
+    return " && ".join(c.strip() for c in cmds if c.strip())[:400] or None
+
+
+def timer_rows(p, scope, now=None):
+    """One row per systemd timer in a probe result."""
+    tz = zone(p.get("tz")) if p.get("tz") else None
+    now = now or p.get("now") or now_ms()
+    rows = []
+    for t in p["timers"]:
+        tp, sp = t["t"], t["s"]
+        name, svc = t["timer"], t["service"]
+        if scope.get("skipHl") and name.startswith("hl-"):
+            continue   # the agent's own timers: the dashboard shows them as the nightly update and the agent's loops
+        cals = [c.strip() for c in re.findall(r"OnCalendar=([^;}]+?)\s*;", tp.get("TimersCalendar", ""))]
+        mono = re.findall(r"(OnUnitActiveUSec|OnUnitInactiveUSec|OnBootUSec|OnStartupUSec|OnActiveUSec)=([^;}]+?)\s*;",
+                          tp.get("TimersMonotonic", ""))
+        js = p["json"].get(name) or {}
+        nxt = js.get("next") or parse_systemd_time(tp.get("NextElapseUSecRealtime"), tz)
+        specs, words, raw, ctz = [], [], [], tz
+        for c in cals:
+            ev, zname = split_calendar_tz(c)
+            if zname:
+                ctz = zone(zname) or tz
+            spec = parse_calendar(ev)
+            raw.append(c)
+            if spec:
+                specs.append(spec)
+                words.append(describe_calendar(spec))
+        every = None
+        for k, v in mono:
+            sec = parse_timespan(v)
+            raw.append(f"{k.replace('USec', 'Sec')}={v.strip()}")
+            if k in ("OnUnitActiveUSec", "OnUnitInactiveUSec") and sec:
+                every = sec
+                words.append(f"every {span_words(sec)} (counted from the last run)")
+        if not cals and not every:   # only a boot-time delay: runs once per boot
+            for k, v in mono:
+                sec = parse_timespan(v)
+                if k in ("OnBootUSec", "OnStartupUSec") and sec is not None:
+                    words.append(f"once, {span_words(sec)} after boot")
+                    break
+        rnd = parse_timespan(tp.get("RandomizedDelayUSec"))
+        info = _runs(specs, ctz, now, first=nxt) if specs and len(specs) == len(cals) else {
+            "nextRuns": [nxt] if nxt else [], "runs": [nxt] if nxt else [], "periodMs": None}
+        if every and nxt:   # monotonic: repeats every `every` from its next run
+            info = {"nextRuns": [nxt + int(i * every * 1000) for i in range(10)], "runs": [nxt], "periodMs": int(every * 1000)}
+        hist = (p["journal"].get(svc) or [])[-10:]
+        last_t = js.get("last") or parse_systemd_time(tp.get("LastTriggerUSec"), tz)
+        st_t = parse_systemd_time(sp.get("ExecMainStartTimestamp"), tz)
+        ex_t = parse_systemd_time(sp.get("ExecMainExitTimestamp"), tz)
+        last = hist[-1] if hist else ({"t": st_t or last_t, "end": ex_t if ex_t and st_t and ex_t >= st_t else None,
+                                       "status": "OK" if sp.get("Result") == "success" else sp.get("Result") or None}
+                                      if (st_t or last_t) else None)
+        text = " and ".join(w for w in words if w) or None
+        if text and rnd:
+            text += f", plus up to {span_words(rnd)} random delay"
+        rows.append({
+            "id": f"{scope['key']}|timer:{name}", "type": "timer", "unit": name, "service": svc,
+            "name": (sp.get("Description") or tp.get("Description") or name).strip()[:160], "schedule": "; ".join(raw)[:300] or None,
+            "scheduleText": text, "parsed": bool(text) and (bool(specs) or bool(every)), "tz": getattr(ctz, "key", None),
+            "everySec": every, "randomSec": rnd or None,
+            "enabled": tp.get("ActiveState", "active") == "active", "unitFileState": tp.get("UnitFileState") or None,
+            "command": redact(_cmd_from_exec(sp.get("ExecStart"))), "user": sp.get("User") or None,
+            "lastRun": last, "lastRuns": hist, **info,
+        })
+    return rows
+
+
+def span_words(sec):
+    """3600 -> "1 hour", 90 -> "90 seconds", 86400 -> "1 day", 900 -> "15 minutes"."""
+    sec = float(sec)
+    for size, unit in ((604800, "week"), (86400, "day"), (3600, "hour"), (60, "minute")):
+        if sec >= size and sec % size == 0:
+            n = int(sec // size)
+            return f"{n} {unit}{'' if n == 1 else 's'}"
+    return f"{int(sec)} second{'' if int(sec) == 1 else 's'}" if sec < 120 else f"{round(sec / 60)} minutes"
+
+
+RUN_PARTS = re.compile(r"(?:run-parts|anacron)\b[^\n]*?(/etc/(?:cron\.(?:hourly|daily|weekly|monthly)|periodic/\w+))")
+
+
+def cron_rows(p, scope, now=None):
+    """One row per cron entry, and one per cron.hourly/daily/weekly/monthly folder."""
+    tz = zone(p.get("tz")) if p.get("tz") else None
+    now = now or p.get("now") or now_ms()
+    rows, folder_sched = [], {}
+    for src, line in p["cron"]:
+        ln = line.strip()
+        if not ln or ln.startswith("#") or re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*=", ln):
+            continue
+        user_col = src not in ("crontab", "/etc/crontabs/root")   # /etc/crontab and /etc/cron.d have a user column
+        parsed = parse_cron(ln)
+        if parsed:
+            spec, cmd = parsed
+            sched = ln.split()[0] if ln.startswith("@") else " ".join(ln.split()[:5])
+        elif ln.split()[0] in ("@reboot",):
+            spec, cmd, sched = None, ln.split(None, 1)[1] if len(ln.split(None, 1)) > 1 else "", "@reboot"
+        else:
+            parts = ln.split()
+            spec, cmd, sched = None, " ".join(parts[5:]), " ".join(parts[:5])
+        user = "root" if not user_col else None
+        if user_col and cmd:
+            bits = cmd.split(None, 1)
+            user, cmd = bits[0], bits[1] if len(bits) > 1 else ""
+        folder = RUN_PARTS.search(cmd)
+        if folder:   # "run-parts /etc/cron.daily": shown as the folder's own row
+            folder_sched[folder.group(1)] = (spec, sched, user)
+            continue
+        hist = [{"t": t, "end": None, "status": None} for t, u, c in p["cronlog"] if c.strip() == cmd.strip()][-10:]
+        rows.append({
+            "id": f"{scope['key']}|cron:{src}:{hashlib.sha1(ln.encode()).hexdigest()[:6]}", "type": "cron", "unit": None, "service": None,
+            "name": redact(_cron_name(cmd)), "schedule": sched,
+            "scheduleText": "at boot" if sched == "@reboot" else describe_calendar(spec) if spec else None,
+            "parsed": bool(spec), "tz": getattr(tz, "key", None), "everySec": None, "randomSec": None, "enabled": True,
+            "command": redact(cmd)[:400], "user": user, "source": src,
+            "lastRun": hist[-1] if hist else None, "lastRuns": hist, **_runs([spec] if spec else [], tz, now),
+        })
+    for d in p["dirs"]:
+        spec, sched, user = folder_sched.get(d["dir"], (None, None, "root"))
+        period = d["dir"].rsplit("/", 1)[-1].replace("cron.", "")
+        by_anacron = p["anacron"] and period in ("daily", "weekly", "monthly")
+        last = None
+        if d.get("anacronDay") and re.fullmatch(r"\d{8}", d["anacronDay"]) and tz:
+            from datetime import datetime
+            last = {"t": int(datetime.strptime(d["anacronDay"], "%Y%m%d").replace(tzinfo=tz).timestamp() * 1000), "end": None,
+                    "status": None, "dayOnly": True}
+        hist = [{"t": t, "end": None, "status": None} for t, u, c in p["cronlog"] if d["dir"] in c][-10:]
+        text = (f"{period}, by anacron (once a {period[:-2] if period.endswith('ly') else period}, when the machine is up)"
+                if by_anacron else describe_calendar(spec) if spec else None)
+        rows.append({
+            "id": f"{scope['key']}|crondir:{d['dir']}", "type": "cron-dir", "unit": None, "service": None,
+            "name": f"{d['dir']} ({len(d['scripts'])} script{'' if len(d['scripts']) == 1 else 's'})",
+            "schedule": sched or period, "scheduleText": text, "parsed": bool(text), "tz": getattr(tz, "key", None),
+            "everySec": None, "randomSec": None, "enabled": bool(d["scripts"]),
+            "command": f"run-parts {d['dir']}: {' '.join(d['scripts'])}"[:400], "scripts": d["scripts"][:40], "user": user,
+            "source": d["dir"], "lastRun": hist[-1] if hist else last, "lastRuns": hist or ([last] if last else []),
+            **(_runs([spec], tz, now) if spec and not by_anacron else {"nextRuns": [], "runs": [], "periodMs": None}),
+        })
+    return rows
+
+
+def _cron_name(cmd):
+    """A short name for a cron command: the program that does the work (past guards like "test -x ... &&",
+    "[ -x ... ] && if ...; then X; fi", "cd / &&"), plus its first argument when that says what it does."""
+    skip = {"test", "[", "[[", "if", "then", "else", "fi", "do", "done", "cd", "true", "false", "echo", "sleep", "exit", ":", "{", "}"}
+    segs = []
+    for seg in re.split(r"\s*(?:&&|\|\||;|\|)\s*", re.sub(r"\s+[12]?>>?\s*\S+|\s+2>&1", "", cmd or "")):
+        seg = re.sub(r"^(?:then|else|do|\{)\s+", "", seg.strip())
+        seg = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+", "", seg)       # VAR=value prefixes
+        words = seg.split()
+        if words and words[0] not in skip and not (words[0] in ("perl", "sh", "bash") and "-e" in words[:2] and "sleep" in seg):
+            segs.append(words)
+    if not segs:
+        return (cmd or "cron job").strip()[:80]
+    words = segs[-1]
+    while len(words) > 1 and words[0].rsplit("/", 1)[-1] in ("flock", "timeout", "nice", "ionice", "chronic", "sudo"):
+        # wrappers: name the command they run (flock/timeout take one argument of their own first)
+        rest = [w for w in words[1:] if not w.startswith("-")]
+        words = rest[1:] if words[0].rsplit("/", 1)[-1] in ("flock", "timeout") else rest
+        if not words:
+            return (cmd or "cron job").strip()[:80]
+    prog = words[0].rsplit("/", 1)[-1]
+    arg = next((w for w in words[1:] if not w.startswith("-")), "")
+    if prog in ("sh", "bash", "python", "python3", "perl", "php", "node", "run-parts") and arg:
+        return f"{prog} {arg.rsplit('/', 1)[-1]}"[:80]
+    return f"{prog} {arg}".strip()[:80] if arg and len(arg) < 40 and "/" not in arg and "=" not in arg else prog[:80]
+
+
+def scan_rows(out, scope, now=None):
+    """All rows of one machine's probe output, with where it runs and its kind."""
+    p = parse_schedule_probe(out)
+    rows = timer_rows(p, scope, now) + cron_rows(p, scope, now)
+    for r in rows:
+        r["scope"] = scope["kind"]                       # host, pbs or guest
+        r["where"] = scope["where"]                      # the machine: host, backup server or "name (vmid)"
+        r.setdefault("source", r.get("unit"))
+        r["host"] = scope["host"]
+        if scope.get("guest"):
+            r["guest"] = scope["guest"]
+        heavy = re.search(r"\b(vzdump|proxmox-backup-client)\b", r.get("command") or "")
+        r["kind"] = "container" if scope["kind"] == "guest" else ("backup" if heavy else r["type"].replace("cron-dir", "cron"))
+        if scope["kind"] == "host" and heavy and r["type"] == "timer":
+            r["backupId"] = f"timer:{r['unit']}"   # also on the Backups page: the dashboard lists it once
+    return rows, p.get("tz")
+
+
+def guest_probe(vmid, timeout=SCHEDULE_GUEST_TIMEOUT):
+    """The probe inside one running container: `timeout` on the host stops a pct exec that hangs."""
+    return ssh(f"timeout {int(timeout)} pct exec {int(vmid)} -- sh -c {shlex.quote(SCHEDULE_PROBE)}", timeout + 10)
+
+
+def schedule_scan(s, node, containers, vms=(), probe_host=None, probe_pbs=None, probe_guest=None, now=None):
+    """Every timed job on this host, its backup server (if this agent manages it) and its running containers.
+    Returns the payload sent with the report (see schedule_payload)."""
+    probe_host = probe_host or (lambda: ssh(SCHEDULE_PROBE, 60))
+    probe_pbs = probe_pbs or (lambda: pbs_ssh(SCHEDULE_PROBE, 60))
+    probe_guest = probe_guest or guest_probe
+    now = now or now_ms()
+    jobs, failed, scanned = [], [], 0
+    rc, out = probe_host()
+    host_tz = None
+    if rc == 0:
+        rows, host_tz = scan_rows(out, {"key": "host", "kind": "host", "where": node, "host": node}, now)
+        jobs += rows
+    else:
+        failed.append({"where": node, "error": out[-200:]})
+    if pbs_owner():
+        name = (s.get("pbsHost") or {}).get("name") or (CFG.get("pbs") or {}).get("name") or "backup server"
+        rc, out = probe_pbs()
+        if rc == 0:
+            jobs += scan_rows(out, {"key": "pbs", "kind": "pbs", "where": name, "host": name}, now)[0]
+        else:
+            failed.append({"where": name, "error": out[-200:]})
+    guests_on = CFG.get("schedule_scan_guests", True) is not False
+    running = [c for c in containers if c.get("status") == "running"] if guests_on else []
+    if running:
+        def one(c):
+            return c, probe_guest(c["vmid"])
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            for c, (rc, out) in ex.map(one, running):
+                label = f"{c.get('name') or 'CT'} ({c['vmid']})"
+                if rc != 0:
+                    failed.append({"where": label, "vmid": c["vmid"],
+                                   "error": "timed out" if rc == 124 else redact(out[-200:]) or f"exit {rc}"})
+                    continue
+                scanned += 1
+                scope = {"key": f"ct{c['vmid']}", "kind": "guest", "where": label, "host": node,
+                         "guest": {"vmid": c["vmid"], "name": c.get("name")}, "skipHl": c["vmid"] == CFG.get("self_vmid")}
+                jobs += scan_rows(out, scope, now)[0]
+    return schedule_payload(jobs, {"t": now, "hostTz": host_tz, "guestsOn": guests_on, "guestsScanned": scanned,
+                                   "guestsRunning": len(running), "vmsSkipped": len(vms), "failed": failed[:50]})
+
+
+def schedule_payload(jobs, meta, max_bytes=SCHEDULE_MAX_BYTES, max_jobs=SCHEDULE_MAX_JOBS):
+    """The scan as sent: at most max_jobs rows and max_bytes of JSON. Trimmed in steps: the run lists first (the
+    dashboard can still draw evenly spaced jobs from periodMs), then containers' rows, the largest container first."""
+    allj = list(jobs)
+    jobs = allj[:max_jobs]
+    out = {**meta, "jobs": jobs, "truncated": len(jobs) < len(allj), "dropped": []}
+    size = lambda: len(json.dumps(out, separators=(",", ":")))
+    if size() > max_bytes:
+        for j in jobs:
+            j["runs"] = j["runs"][:24] if j.get("periodMs") is None else j["runs"][:2]
+        out["truncated"] = True
+    if size() > max_bytes:
+        for j in jobs:
+            j["runs"] = j["nextRuns"][:3]
+            j["lastRuns"] = j.get("lastRuns", [])[-3:]
+    while size() > max_bytes:
+        guests = {}
+        for j in out["jobs"]:
+            if j.get("guest"):
+                guests[j["guest"]["vmid"]] = guests.get(j["guest"]["vmid"], 0) + 1
+        if not guests:
+            out["jobs"] = out["jobs"][: max(0, len(out["jobs"]) // 2)]
+            if not out["jobs"]:
+                break
+            continue
+        big = max(guests, key=guests.get)
+        out["jobs"] = [j for j in out["jobs"] if not (j.get("guest") and j["guest"]["vmid"] == big)]
+        out["dropped"].append(big)
+    out["truncated"] = out["truncated"] or bool(out["dropped"])
+    return out
+
+
+def schedule_report(s):
+    sc = s.get("schedScan") or {}
+    if not sc.get("rev"):
+        return None
+    if schedule_needed(s, sc["rev"]):
+        return {k: v for k, v in sc.items() if k != "discT"}
+    return {"rev": sc["rev"], "t": sc.get("t")}
+
+
+def pre_update_backup_on(s):
+    """Does the nightly update back each container up first (Backups > Plan, "back up right before its update")?"""
+    bp = s.get("backupPlan") or {}
+    plan = bp.get("plan") or {}
+    return bool(bp.get("enabled") and plan.get("preUpdateBackup") and plan.get("storage"))
+
+
+def schedule_needed(s, rev):
+    """Does any dashboard still lack this scan? (Unknown = yes.)"""
+    acks = s.get("scheduleHave") or {}
+    return any(acks.get(url) != rev for url in CFG["site_urls"])
+
+
+def agent_loops(s):
+    """The agent's own repeating work, as "every N" rows on the dashboard (sent with every report: tiny)."""
+    d = s.get("discovery") or {}
+    every_disc = min(120, max(60, int(CFG.get("discover_every_min", DISCOVER_EVERY_MIN)))) * 60
+    return [
+        {"id": "loop:discovery", "name": "Discovery and schedule scan", "everySec": every_disc, "last": d.get("t"),
+         "what": "finds services, tunnel hostnames, WebManager sites and every timed job (also when a guest starts or stops)"},
+        {"id": "loop:checks", "name": "Service and core-server checks", "everySec": max(20, int(CFG.get("check_every", CHECK_EVERY))),
+         "last": s.get("checksAt"), "what": "pings and port checks of every internal service and the core servers"},
+        {"id": "loop:slow", "name": "Backups refresh and snapshot cleanup", "everySec": 1800, "last": (s.get("slow") or {}).get("t"),
+         "what": "reads backup jobs, tasks and snapshots, and deletes expired agent snapshots"},
+        {"id": "loop:report", "name": "Report to the dashboard", "everySec": 300, "last": s.get("reportedUpTo"),
+         "what": "hl-report.timer: status, events and logs"},
+    ]
+
+
 DISCOVER_EVERY_MIN = 90  # config: discover_every_min (60-120)
 
 
@@ -1227,6 +1783,18 @@ def collect_slow(s, node, host, containers, force=False, vms=()):
     hostnames, WebManager sites) comes from discovery(), which has its own schedule. VMs get backups (read-only),
     not snapshots."""
     disc = discovery(s, containers, vms=vms)
+    # Every timed job (Schedule tab): scanned when discovery runs (every 1-2 hours, or when guests start/stop).
+    sched = s.get("schedScan") or {}
+    if force or sched.get("discT") != disc.get("t"):
+        try:
+            sc = schedule_scan(s, node, containers, vms)
+            sc["rev"], sc["discT"] = str(sc["t"]), disc.get("t")
+            s["schedScan"] = sc
+            log(f"schedule scan: {len(sc['jobs'])} timed job(s), {sc['guestsScanned']}/{sc['guestsRunning']} container(s) read"
+                + (f", {len(sc['failed'])} not read" if sc["failed"] else ""))
+        except Exception as e:
+            log(f"schedule scan failed: {e!r}")
+            s["schedScan"] = {**sched, "discT": disc.get("t")}
     slow = s.get("slow") or {}
     if not force and now_ms() - slow.get("t", 0) < 30 * 60e3:
         slow.update(services=disc["services"], public=disc["public"], webmanager=disc["webmanager"])
@@ -2073,7 +2641,10 @@ def build_report(s, host, containers, vms=None):
         "schedule": {"updates": CFG.get("update_time"), "reportEvery": 300, "backupWaitMin": backup_wait_min(),
                      "updateNext": update_next(), "tz": getattr(zone(), "key", None),
                      "backupOverlap": (s.get("slow") or {}).get("updateOverlap") or [],
-                     "securityOnly": bool((s.get("policy") or {}).get("securityOnly"))},
+                     "securityOnly": bool((s.get("policy") or {}).get("securityOnly")),
+                     "loops": agent_loops(s), "preUpdateBackup": pre_update_backup_on(s)},
+        # Every timed job (Schedule tab): the full scan until each dashboard says it has this one, then just its rev.
+        "scheduleScan": schedule_report(s),
         "policy": s.get("policy"),
         "managedBackups": managed_report(s),
         "progress": s.get("progress"),
@@ -2286,18 +2857,22 @@ def cmd_report(send=True):
         print(json.dumps(report, indent=2))
         return
     replies = []
-    have = {}
+    have, sched_have = {}, {}
     for url in CFG["site_urls"]:
         try:
             r = post(url, report)
             replies.append(r)
             if isinstance(r.get("runLogsHave"), list):
                 have[url] = [str(x) for x in r["runLogsHave"]][:200]
+            if isinstance(r.get("scheduleHave"), str):
+                sched_have[url] = r["scheduleHave"][:40]
         except (urllib.error.URLError, OSError, ValueError) as e:
             log(f"report to {url} failed: {e}")
     with state() as s:
         if have:
             s.setdefault("runLogsHave", {}).update(have)
+        if sched_have:
+            s.setdefault("scheduleHave", {}).update(sched_have)
         if len(replies) == len(CFG["site_urls"]):  # every dashboard got this report's events
             s["reportedUpTo"] = report["generatedAt"]
     handle_replies(replies)

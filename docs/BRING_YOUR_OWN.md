@@ -107,6 +107,9 @@ optional; leave a key out and its feature (and its part of `CLAUDE.md`) is left 
 | `keep_snapshots` | Automatic update snapshots kept per container (default 3). |
 | `update_time` | When the nightly update starts (`HH:MM`; set by `install.sh`'s fourth argument, which also writes `hl-update.timer`). Put it between backups. |
 | `backup_wait_min` | How long (minutes, default 30) the nightly update waits for a running backup: at the start of the run (any backup on the host), before each container's snapshot and before a reboot the update needs (that container's backup lock). A snapshot that still hits a lock is tried 3 more times, 60 s apart; after that the container gets security updates only, with no rollback snapshot. A reboot whose lock never clears is left for later. |
+| `check_every` | Seconds between the agent's checks of internal services and core servers (default 20, at least 20). |
+| `discover_every_min` | Minutes between discovery runs (services, tunnel hostnames, WebManager sites and the Schedule tab's scan of timed jobs): default 90, kept between 60 and 120. Discovery also runs right away when a container or VM starts or stops. |
+| `schedule_scan_guests` | `false` stops the Schedule tab's scan from looking inside containers (`pct exec`, read only, 20 s per container). On by default. VMs are never read. |
 
 ## With or without a backup server
 
