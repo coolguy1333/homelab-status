@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.31.0](https://github.com/coolguy1333/homelab-status/compare/v2.30.1...v2.31.0) (2026-12-13)
+
+
+### Features
+
+* **agent:** read every timed job for the Schedule tab ([cce9d63](https://github.com/coolguy1333/homelab-status/commit/cce9d6399d2f8aeba3759fb7bf4f8c742cee1703))
+* **agent:** read every timed job for the Schedule tab ([276eaa6](https://github.com/coolguy1333/homelab-status/commit/276eaa65da93829a20ecb208d7302063ea649532))
+* schedule tab with every timed job in the homelab ([224e6a7](https://github.com/coolguy1333/homelab-status/commit/224e6a7796af6f37db972dddb6260e583874fc66))
+* schedule tab with every timed job in the homelab ([3a58192](https://github.com/coolguy1333/homelab-status/commit/3a581927a48e4c4c0e2e9c29ad5f487ae581efc8))
+
+
+### Bug Fixes
+
+* **agent:** never take a cron password as the job's name ([3c19571](https://github.com/coolguy1333/homelab-status/commit/3c195716092aa775f94bea2e3a4525ee222a809e))
+
 ## [2.30.1](https://github.com/coolguy1333/homelab-status/compare/v2.30.0...v2.30.1) (2026-12-10)
 
 
