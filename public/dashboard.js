@@ -69,7 +69,7 @@ function selectingIn(el) {
 }
 
 const Dash = (() => {
-  const VIEWS = ['overview', 'containers', 'updates', 'backups', 'uptime', 'webmanager', 'ci', 'ask', 'activity', 'logs', 'servers'];
+  const VIEWS = ['overview', 'containers', 'updates', 'backups', 'schedule', 'uptime', 'webmanager', 'ci', 'ask', 'activity', 'logs', 'servers'];
   const st = {
     data: null, error: null, loading: false,
     open: new Set(), expanded: new Set(), sel: new Map(),
@@ -79,6 +79,8 @@ const Dash = (() => {
     logf: { agent: '', level: '', q: '' }, logLines: {}, logsAt: 0, logsLoading: false, logErr: null,
     evLines: {}, evAt: 0, evLoading: false, actLimit: 300,
     servers: null, serversAt: 0,         // GET api/servers: the two status servers (um-ha)
+    tlw: {},                             // measured width (px) of each timeline's track: tick spacing
+    sched: null, schedAt: 0, schedKey: '', schedOpen: new Set(), schedAll: false, schedErr: null,   // GET api/schedule
     wm: null,                            // GET api/webmanager: WebManager's status feed ({ enabled: false } when not set up)
     ci: null, ciAt: 0,                   // GET api/ci: Local CI (GitHub Actions; { enabled: false } without GITHUB_CI_TOKEN)
     filters: { host: '', status: '', q: '', level: '', ahost: '', upd: '' },
@@ -1416,6 +1418,33 @@ const Dash = (() => {
   }
   const fmtRun = (t, tz) => fmtIn(t, tz, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const fmtHm = (t, tz) => fmtIn(t, tz, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  // The time axis of a timeline. Tick spacing comes from the track's real width (measured by a ResizeObserver, see
+  // observeTimelines), so labels never sit on top of each other on a phone. Until it is measured: a guess from the
+  // window width.
+  const SC = window.ScheduleCore;
+  function tlAxis(key, start, end, tz) {
+    const guess = Math.max(120, Math.min(window.innerWidth, 1400) - (window.innerWidth < 760 ? 170 : 470));
+    const { ticks } = SC.ticks(start, end, st.tlw[key] || guess, tz);
+    return `<div class="tl-row tl-axis"><span class="tl-label"></span><span class="tl-track" data-tltrack="${esc(key)}">${ticks.map(x => `<span class="tl-tick" style="left:${x.pos.toFixed(2)}%">${esc(x.label)}</span>`).join('')}</span></div>`;
+  }
+  let tlObserver = null, tlTimer = null;
+  const tlSeen = new WeakSet();
+  function observeTimelines() {
+    if (!window.ResizeObserver) return;
+    if (!tlObserver) {
+      tlObserver = new ResizeObserver(entries => {
+        let changed = false;
+        for (const e of entries) {
+          const key = e.target.dataset.tltrack;
+          const w = Math.round(e.contentRect.width);
+          if (key && w > 0 && Math.abs((st.tlw[key] || 0) - w) > 4) { st.tlw[key] = w; changed = true; }
+        }
+        if (changed) { clearTimeout(tlTimer); tlTimer = setTimeout(rerender, 80); }
+      });
+    }
+    for (const el of $$('[data-tltrack]')) if (!tlSeen.has(el)) { tlSeen.add(el); tlObserver.observe(el); }
+  }
+
   // 24 hours from now: one row per backup job, host update and backup-server job (compact: three rows).
   function timelineHtml(tl, compact = false) {
     if (!tl || !tl.rows || !tl.rows.length) return '<p class="muted">Nothing scheduled in the next 24 hours.</p>';
@@ -1427,19 +1456,13 @@ const Dash = (() => {
       const merge = (kind, label) => ({ kind, label, runs: rows.filter(r => r.kind === kind).flatMap(r => r.runs.map(x => ({ ...x, what: r.label }))) });
       rows = [merge('backup', 'Backups'), merge('update', 'Nightly updates'), merge('pbs', 'Backup server')].filter(r => r.runs.length);
     }
-    const step = (compact ? 6 : 3) * HOUR;
-    const ticks = [];
-    for (let t = Math.ceil(tl.start / HOUR) * HOUR; t < tl.end; t += HOUR) {
-      const h = Number(fmtIn(t, tz, { hour: 'numeric', hourCycle: 'h23' }));
-      if (h % (step / HOUR) === 0) ticks.push(`<span class="tl-tick" style="left:${pos(t).toFixed(2)}%">${esc(fmtHm(t, tz))}</span>`);
-    }
     const bar = r => r.runs.map(x => {
       const w = Math.max(0.35, pos(x.t + x.len) - pos(x.t));
       const title = `${x.what || r.label}: ${fmtRun(x.t, tz)}${x.len ? ` (about ${duration(x.len / 1000)})` : ''}${x.overlap ? `\n⚠ ${x.overlap}` : ''}`;
       return `<span class="tl-run k-${r.kind}${x.overlap ? ' overlap' : ''}" style="left:${pos(x.t).toFixed(2)}%;width:${w.toFixed(2)}%" title="${esc(title)}"></span>`;
     }).join('');
     return `<div class="timeline${compact ? ' compact' : ''}">
-      <div class="tl-row tl-axis"><span class="tl-label"></span><span class="tl-track">${ticks.join('')}</span></div>
+      ${tlAxis(compact ? 'overview' : 'backups', tl.start, tl.end, tz)}
       ${rows.map(r => `<div class="tl-row"><span class="tl-label" title="${esc(r.sub || '')}">${esc(r.label)}${r.sub && !compact ? `<small class="muted">${esc(r.sub)}</small>` : ''}</span><span class="tl-track">${bar(r)}</span></div>`).join('')}
       ${(tl.overlaps || []).length ? `<ul class="att-list tl-warn">${[...new Set(tl.overlaps.map(o => o.text))].map(t => `<li class="att warn"><span class="att-ico">▲</span><span>${esc(t)}</span></li>`).join('')}</ul>` : ''}
     </div>`;
@@ -1459,6 +1482,176 @@ const Dash = (() => {
       <td>${esc(j.mode || '—')}</td><td>${esc(j.storage || '—')}</td>
       <td>${j.retention ? `${esc(j.retention.text)}${j.retention.from && j.retention.from !== 'job' ? `<div class="muted small">from ${esc(j.retention.from)}</div>` : ''}` : '—'}</td>
       <td>${lr || '—'}</td></tr>`;
+  }
+
+  // ------------------------------------------------------------ Schedule (every timed job; GET api/schedule)
+  // Read only: nothing here creates, edits or runs a job. Filters live in the URL (#schedule?kind=...&host=...),
+  // so a filtered view can be bookmarked; the sort is remembered in this browser.
+  const SCHED_SORT_KEY = 'hl-schedule-sort';
+  const schedFilters = () => SC.parseParams(location.hash);
+  function schedSort() {
+    try { const s = JSON.parse(localStorage.getItem(SCHED_SORT_KEY) || 'null'); if (s && SC.SORTS.includes(s.key)) return { key: s.key, dir: s.dir === 'desc' ? 'desc' : 'asc' }; } catch { /* storage off */ }
+    return { key: 'next', dir: 'asc' };
+  }
+  function setSchedSort(key) {
+    const cur = schedSort();
+    const next = { key, dir: cur.key === key && cur.dir === 'asc' ? 'desc' : 'asc' };
+    try { localStorage.setItem(SCHED_SORT_KEY, JSON.stringify(next)); } catch { /* storage off */ }
+    rerender();
+  }
+  function setSchedFilters(patch) {
+    const f = { ...schedFilters(), ...patch };
+    history.replaceState(null, '', SC.buildHash(f));
+    rerender();   // viewSchedule loads again when the range or the frequent-jobs switch changed
+  }
+  async function loadSched() {
+    const f = schedFilters();
+    const key = `${f.range}|${f.freq ? 1 : 0}`;
+    try {
+      st.sched = await api(`api/schedule?range=${encodeURIComponent(f.range)}${f.freq ? '&frequent=1' : ''}`);
+      st.schedKey = key; st.schedAt = Date.now(); st.schedErr = null;
+    } catch (err) { st.schedErr = err.message; st.schedAt = Date.now(); }
+  }
+  const httpsUrl = u => (/^https:\/\/[^\s"'<>]+$/.test(String(u || '')) ? u : null);
+  const schedTz = f => (f.tz === 'utc' ? 'UTC' : (st.sched && st.sched.tz) || undefined);
+  const inWords = t => { const s = Math.round((t - Date.now()) / 1000); return s <= 0 ? 'now' : `in ${duration(s).split(' ').slice(0, 2).join(' ')}`; };
+  const statusCls = s => (!s ? 'muted' : /^(ok|success|done)$/i.test(s) ? 'pct-good' : /^(running|in_progress|queued)$/i.test(s) ? 'pct-warn' : /^warn/i.test(s) ? 'pct-warn' : /^(cancelled|skipped|neutral)$/i.test(s) ? 'muted' : 'pct-bad');
+  const runLine = (r, tz) => `${esc(fmtRun(r.t, tz))}${r.dayOnly ? ' <span class="muted">(day only)</span>' : ''}${r.end && r.end > r.t ? ` <span class="muted">· ${esc(duration((r.end - r.t) / 1000))}</span>` : ''}${r.status ? ` <span class="${statusCls(r.status)}">${esc(r.status)}</span>` : ''}${r.host ? ` <span class="muted">· ${esc(r.host)}</span>` : ''}`;
+
+  function schedTimeline(jobs, view, f) {
+    const tz = schedTz(f);
+    const span = view.to - view.from;
+    const pos = t => Math.max(0, Math.min(100, ((t - view.from) / span) * 100));
+    const ids = new Set(jobs.map(j => j.id));
+    const shown = jobs.filter(j => j.runs.length);
+    const groupKey = j => (f.group === 'host' ? j.host || j.where || '—' : j.kindLabel);
+    const groups = new Map();
+    for (const j of shown) { const k = groupKey(j); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(j); }
+    const limit = st.schedAll ? Infinity : 80;
+    let n = 0;
+    const bar = j => j.runs.map(x => {
+      const w = Math.max(0.3, pos(x.t + (x.len || 0)) - pos(x.t));
+      const title = `${j.name}${j.where ? ` (${j.where})` : ''}: ${fmtRun(x.t, tz)}${x.len ? ` (about ${duration(x.len / 1000)})` : ''}${x.overlap ? '\n⚠ overlaps another heavy job on the same host' : ''}`;
+      return `<span class="tl-run k-${esc(j.kind)}${x.overlap ? ' overlap' : ''}${j.enabled ? '' : ' off'}" style="left:${pos(x.t).toFixed(2)}%;width:${w.toFixed(2)}%" title="${esc(title)}"></span>`;
+    }).join('');
+    const rows = [];
+    for (const [g, list] of groups) {
+      if (n >= limit) break;
+      rows.push(`<div class="tl-row tl-group"><span class="tl-label">${esc(g)} <span class="muted">${list.length}</span></span><span></span></div>`);
+      for (const j of list) {
+        if (n++ >= limit) break;
+        rows.push(`<div class="tl-row" data-schrow="${esc(j.id)}" title="${esc(j.scheduleText || j.schedule || '')}"><span class="tl-label">${esc(j.name)}<small class="muted">${esc(j.where || '')}</small></span><span class="tl-track">${bar(j)}</span></div>`);
+      }
+    }
+    const ov = (view.overlaps || []).filter(o => ids.has(o.a.id) || (o.b && ids.has(o.b.id)));
+    const ovText = o => o.text || `${o.a.name} and ${o.b ? o.b.name : 'another job'} both run on ${o.machine} at ${fmtHm(o.at, tz)} (${fmtIn(o.at, tz, { weekday: 'short', month: 'short', day: 'numeric' })})`;
+    const hiddenFreq = !f.freq ? jobs.filter(j => j.frequent).length : 0;
+    return `<div class="timeline sched-tl">
+      ${tlAxis(`schedule-${f.range}`, view.from, view.to, tz)}
+      ${rows.join('') || '<p class="muted">Nothing that matches runs in this range.</p>'}
+      ${shown.length > limit ? `<div class="center more-row"><button class="btn small" data-schall>Show all ${shown.length} jobs on the timeline</button></div>` : ''}
+      ${ov.length ? `<h4 class="tl-ovh">Heavy jobs at the same time on the same host (${ov.length})</h4><ul class="att-list tl-warn">${[...new Map(ov.map(o => [ovText(o), o])).keys()].slice(0, 30).map(t => `<li class="att warn"><span class="att-ico">▲</span><span>${esc(t)}</span></li>`).join('')}</ul>` : ''}
+      ${hiddenFreq ? `<p class="muted small">${hiddenFreq} job${hiddenFreq === 1 ? '' : 's'} that run more often than every 15 minutes ${hiddenFreq === 1 ? 'is' : 'are'} in the table but not on the timeline (<button class="linkbtn" data-schtoggle="freq">show</button>).</p>` : ''}
+    </div>`;
+  }
+
+  function schedDetail(j, tz, canCmd) {
+    const kv = (k, v) => (v ? `<div><span>${esc(k)}</span><b>${v}</b></div>` : '');
+    const next = (j.nextRuns || []).slice(0, 10);
+    const last = (j.lastRuns || []).slice().reverse().slice(0, 10);
+    return `<div class="sch-detail">
+      <div class="kvlist">
+        ${kv('Runs', j.command ? `<code class="sch-cmd">${esc(j.command)}</code>` : canCmd ? '' : '<span class="muted">(commands are shown to admins only)</span>')}
+        ${kv('Unit', j.unit ? `<code>${esc(j.unit)}</code>${j.service ? ` → <code>${esc(j.service)}</code>` : ''}` : '')}
+        ${kv('From', j.source ? esc(j.source) : '')}
+        ${kv('As user', j.user ? esc(j.user) : '')}
+        ${kv('Schedule', j.schedule ? `<code>${esc(j.schedule)}</code>${j.tz ? ` <span class="muted">(${esc(j.tz)})</span>` : ''}` : j.everySec ? esc(`every ${duration(j.everySec)}`) : '')}
+        ${kv('Random delay', j.randomSec ? esc(`up to ${duration(j.randomSec)}`) : '')}
+        ${kv('Scripts', j.scripts ? esc(j.scripts.join(', ')) : '')}
+        ${(j.detail || []).map(x => `<div><span></span><b>${esc(x)}</b></div>`).join('')}
+        ${kv('Read', j.scanAt ? esc(`${ago(j.scanAt)} by the agent's scan`) : '')}
+      </div>
+      <div class="sch-runs">
+        <div><h4>Next ${next.length || ''} run${next.length === 1 ? '' : 's'}</h4>${next.length ? `<ol>${next.map(t => `<li>${esc(fmtRun(t, tz))} <span class="muted">${esc(inWords(t))}</span></li>`).join('')}</ol>` : `<p class="muted">${j.enabled ? (j.schedule ? 'Not known: the schedule can\'t be read exactly, so no time is guessed.' : 'Not at a fixed time.') : 'Disabled.'}</p>`}</div>
+        <div><h4>Last ${last.length || ''} run${last.length === 1 ? '' : 's'}</h4>${last.length ? `<ol>${last.map(r => `<li>${runLine(r, tz)}${httpsUrl(r.url) ? ` <a href="${esc(r.url)}" target="_blank" rel="noopener">log</a>` : ''}</li>`).join('')}</ol>` : '<p class="muted">None seen yet.</p>'}</div>
+      </div>
+      <p class="muted small">Read only: change this job where it is defined${j.link === '#backups' ? ' (<a href="#backups">Backups page</a>)' : j.kind === 'ci' && httpsUrl(j.link) ? ` (<a href="${esc(j.link)}" target="_blank" rel="noopener">workflow on GitHub</a>)` : /^#[a-z]+$/.test(j.link || '') ? ` (<a href="${esc(j.link)}">open</a>)` : ''}.</p>
+    </div>`;
+  }
+
+  function viewSchedule(d) {
+    const f = schedFilters();
+    const key = `${f.range}|${f.freq ? 1 : 0}`;
+    if ((!st.sched || st.schedKey !== key) && !st.schedLoading) { st.schedLoading = true; loadSched().then(() => { st.schedLoading = false; rerender(); }); }
+    const head = pageHead('Schedule', 'Everything that runs on a timer: backups, updates, the backup server\'s jobs, systemd timers and cron on the hosts, the backup server and inside containers, GitHub Actions schedules and Homelab Status itself. Read only.');
+    const view = st.sched;
+    if (!view) return `${head}${st.schedErr ? empty(`Could not load the schedule: ${st.schedErr}`) : '<div class="card empty loading"><span class="spin"></span><p class="muted">Loading…</p></div>'}`;
+    const tz = schedTz(f);
+    const sort = schedSort();
+    const base = SC.filterJobs(view.jobs, { ...f, kinds: [] });              // every filter but the kind chips (for their counts)
+    const list = SC.sortJobs(SC.filterJobs(view.jobs, f), sort.key, sort.dir);
+    const tl = SC.sortJobs(SC.filterJobs(view.jobs, f, true), sort.key, sort.dir);
+    const kinds = Object.entries(view.kinds || {});
+    const counts = Object.fromEntries(kinds.map(([k]) => [k, base.filter(j => j.kind === k).length]));
+    const hosts = SC.hostOptions(view.jobs);
+    const hk = view.jobs.filter(j => j.housekeeping).length;
+    const tzName = tz || 'this browser\'s time';
+    const seg = (attr, cur, opts) => `<div class="seg" ${attr}>${opts.map(([v, l]) => `<button class="${cur === v ? 'on' : ''}" data-val="${esc(v)}">${esc(l)}</button>`).join('')}</div>`;
+    const toolbar = `<div class="sch-tools">
+        <div class="sch-kinds">${kinds.map(([k, l]) => `<button class="chip-btn${f.kinds.includes(k) ? ' on' : ''}${counts[k] ? '' : ' none'}" data-schkind="${esc(k)}">${esc(l)} <span>${counts[k]}</span></button>`).join('')}${f.kinds.length ? '<button class="linkbtn" data-schkind="">all kinds</button>' : ''}</div>
+        <div class="toolbar">
+          <select data-schhost aria-label="Host or container"><option value="">All hosts and containers</option>${hosts.map(h => `<option value="${esc(h)}"${f.host === h ? ' selected' : ''}>${esc(h)}</option>`).join('')}</select>
+          <input type="search" class="search" data-schq placeholder="Search jobs, commands, units…" aria-label="Search jobs" value="${esc(f.q)}">
+          <label class="tgl"><input type="checkbox" data-schtoggle="hk"${f.hk ? ' checked' : ''}> System housekeeping <span class="muted">(${hk})</span></label>
+          <label class="tgl"><input type="checkbox" data-schtoggle="freq"${f.freq ? ' checked' : ''}> More often than every 15 min on the timeline</label>
+        </div>
+      </div>`;
+    const arrow = k => (sort.key === k ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : '');
+    const th = (k, l) => `<th><button class="th-sort${sort.key === k ? ' on' : ''}" data-schsort="${k}" aria-label="Sort by ${esc(l)}">${esc(l)}${arrow(k)}</button></th>`;
+    const nextCell = j => (j.nextRuns.length ? `${esc(fmtRun(j.nextRuns[0], tz))}<div class="muted small">${esc(inWords(j.nextRuns[0]))}</div>` : `<span class="muted">${j.enabled ? (j.everySec || j.periodMs ? '—' : 'not at a fixed time') : 'disabled'}</span>`);
+    const lastCell = j => (j.lastRun ? `${esc(ago(j.lastRun.t))}${j.lastRun.status ? ` <span class="${statusCls(j.lastRun.status)}">${esc(j.lastRun.status)}</span>` : ''}${j.lastRun.end && j.lastRun.end > j.lastRun.t ? `<div class="muted small">took ${esc(duration((j.lastRun.end - j.lastRun.t) / 1000))}</div>` : ''}` : '<span class="muted">—</span>');
+    const schedCell = j => `${j.scheduleText ? esc(j.scheduleText) : j.schedule ? '<span class="muted">(not read: shown as written)</span>' : '—'}${j.schedule ? `<div><code>${esc(j.schedule)}</code></div>` : ''}`;
+    const badges = j => `${j.housekeeping ? ' <span class="badge">housekeeping</span>' : ''}${j.frequent ? ' <span class="badge">frequent</span>' : ''}${j.heavy ? ' <span class="badge heavy">heavy</span>' : ''}`;
+    const canCmd = Boolean(view.canSeeCommands);
+    const rows = list.map(j => {
+      const open = st.schedOpen.has(j.id);
+      return `<tr class="sch-row${open ? ' open' : ''}${j.enabled ? '' : ' off'}" data-schrow="${esc(j.id)}" tabindex="0">
+          <td class="sch-name"><b>${esc(j.name)}</b>${badges(j)}</td><td><span class="kind k-${esc(j.kind)}">${esc(j.kindLabel)}</span></td><td>${esc(j.where || '—')}</td>
+          <td class="wrap">${schedCell(j)}</td><td class="sch-time">${nextCell(j)}</td><td class="sch-time">${lastCell(j)}</td><td>${j.enabled ? 'yes' : '<span class="muted">no</span>'}</td>
+        </tr>${open ? `<tr class="sch-detail-row"><td colspan="7">${schedDetail(j, tz, canCmd)}</td></tr>` : ''}`;
+    }).join('');
+    const cards = list.map(j => {
+      const open = st.schedOpen.has(j.id);
+      return `<div class="card sch-card${open ? ' open' : ''}${j.enabled ? '' : ' off'}" data-schrow="${esc(j.id)}" tabindex="0">
+          <div class="sch-card-top"><span class="kind k-${esc(j.kind)}">${esc(j.kindLabel)}</span><b>${esc(j.name)}</b>${badges(j)}</div>
+          <div class="muted small">${esc(j.where || '')}${j.enabled ? '' : ' · disabled'}</div>
+          <div class="sch-card-grid"><div><span class="sch-k">Schedule</span>${schedCell(j)}</div><div><span class="sch-k">Next</span>${nextCell(j)}</div><div><span class="sch-k">Last</span>${lastCell(j)}</div></div>
+          ${open ? schedDetail(j, tz, canCmd) : ''}
+        </div>`;
+    }).join('');
+    const sortMenu = `<label class="sch-sortmenu">Sort <select data-schsortsel>${[['next', 'Next run'], ['name', 'Name'], ['kind', 'Kind'], ['where', 'Where'], ['schedule', 'Schedule'], ['last', 'Last run'], ['enabled', 'Enabled']].map(([k, l]) => `<option value="${k}"${sort.key === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
+        <button class="btn small" data-schsort="${sort.key}" aria-label="Reverse the order">${sort.dir === 'asc' ? '▲' : '▼'}</button></label>`;
+    // What was read, and what wasn't
+    const notes = [];
+    for (const s of view.sources || []) {
+      if (!s.scanned) { notes.push(`<b>${esc(s.host)}</b>: agent ${esc(s.version || '?')} doesn't scan timers and cron yet (needs 1.26+); its backups and nightly update are listed.`); continue; }
+      notes.push(`<b>${esc(s.host)}</b>: read ${esc(ago(s.scanAt))}${s.guestsOn ? ` · ${s.guestsScanned} of ${s.guestsRunning} running container${s.guestsRunning === 1 ? '' : 's'} read` : ' · containers not read (schedule_scan_guests is off)'}${s.vmsSkipped ? ` · ${s.vmsSkipped} VM${s.vmsSkipped === 1 ? '' : 's'} not read (VMs are never read)` : ''}${(s.failed || []).length ? ` · <span class="pct-warn">not read: ${esc(s.failed.map(x => `${x.where}${x.error ? ` (${x.error})` : ''}`).join(', '))}</span>` : ''}${s.truncated ? ' · <span class="pct-warn">too many jobs: some were left out</span>' : ''}`);
+    }
+    if (view.ci && view.ci.enabled) notes.push(`<b>GitHub Actions</b>: workflows read ${view.ci.checkedAt ? esc(ago(view.ci.checkedAt)) : 'not yet (within the hour)'}${(view.ci.errors || []).length ? ` · <span class="pct-warn">${esc(view.ci.errors.map(e => `${e.repo}: ${e.error}`).join('; '))}</span>` : ''}`);
+    else notes.push('<b>GitHub Actions</b>: set <code>GITHUB_CI_TOKEN</code> (Local CI) to list scheduled workflows.');
+    if (view.webmanager) notes.push(`<b>WebManager</b>: ${esc(view.webmanager.note)}`);
+    return `${head}
+      <div class="sch-bar">${seg('data-schrange', f.range, [['6h', '6 hours'], ['24h', '24 hours'], ['7d', '7 days']])}
+        ${seg('data-schgroup', f.group, [['kind', 'By kind'], ['host', 'By host']])}
+        ${seg('data-schtz', f.tz, [['host', `Host time${st.sched.tz ? ` (${st.sched.tz})` : ''}`], ['utc', 'UTC']])}</div>
+      ${toolbar}
+      <div class="card pad">${schedTimeline(tl, view, f)}</div>
+      <div class="sch-listhead"><h3 class="sec-title">${list.length} job${list.length === 1 ? '' : 's'}${list.length !== view.jobs.length ? ` <span class="muted">of ${view.jobs.length}</span>` : ''} <span class="muted">· times in ${esc(tzName)}</span></h3>${sortMenu}</div>
+      <div class="card table-card sch-table"><div class="table-wrap"><table class="ctable ct-sched">
+        <thead><tr>${th('name', 'Name')}${th('kind', 'Kind')}${th('where', 'Where')}${th('schedule', 'Schedule')}${th('next', 'Next run')}${th('last', 'Last run')}${th('enabled', 'Enabled')}</tr></thead>
+        <tbody>${rows || '<tr><td colspan="7" class="muted">Nothing matches these filters.</td></tr>'}</tbody></table></div></div>
+      <div class="sch-cards">${cards || '<div class="card empty"><p class="muted">Nothing matches these filters.</p></div>'}</div>
+      <div class="card pad sch-notes"><h3>What was read</h3><ul class="plain">${notes.map(n => `<li>${n}</li>`).join('')}</ul></div>`;
   }
 
   // ------------------------------------------------------------ Backups > Plan (Homelab Status runs the backups)
@@ -2026,7 +2219,8 @@ const Dash = (() => {
 
   // ------------------------------------------------------------ navigation & render
   function currentView(d) {
-    const v = (location.hash || '').replace(/^#\/?/, '');
+    const v = (location.hash || '').replace(/^#\/?/, '').split('?')[0];   // #schedule?kind=... keeps its filters after "?"
+
     if (!enabled(d)) return 'uptime';
     return VIEWS.includes(v) ? v : 'overview';
   }
@@ -2081,13 +2275,14 @@ const Dash = (() => {
     badges(d);
     const target = view === 'uptime' ? $('#v-services') : $(`#v-${view}`);
     if (selectingIn(target)) return;
-    const fn = { overview: viewOverview, containers: viewContainers, updates: viewUpdates, backups: viewBackups, ask: viewAsk, activity: viewActivity, uptime: viewServices, logs: viewLogs, servers: viewServers, webmanager: viewWebManager, ci: viewCi }[view];
+    const fn = { overview: viewOverview, containers: viewContainers, updates: viewUpdates, backups: viewBackups, schedule: viewSchedule, ask: viewAsk, activity: viewActivity, uptime: viewServices, logs: viewLogs, servers: viewServers, webmanager: viewWebManager, ci: viewCi }[view];
     // Log boxes stay scrolled to the newest line unless you scrolled up to read.
     const boxes = new Map($$('.logbox', target).map(b => [b.dataset.logbox, b.scrollHeight - b.scrollTop - b.clientHeight < 30]));
     // Chat: stay pinned to the newest message unless you scrolled up to read.
     const cv = view === 'ask' && $('.convo', target);
     const pin = !cv || st.stickBottom || cv.scrollHeight - cv.scrollTop - cv.clientHeight < 60 || cv.dataset.convo !== (st.askChat || '');
     morph(target, fn(d));
+    observeTimelines();
     for (const b of $$('.logbox', target)) if (boxes.get(b.dataset.logbox) !== false) b.scrollTop = b.scrollHeight;
     if (view === 'ask') {
       const nv = $('.ask-main .convo', target);
@@ -2120,6 +2315,7 @@ const Dash = (() => {
     if (v === 'logs' && Date.now() - st.logsAt >= 4500) { await loadLogs(); rerender(); }
     if (v === 'activity' && Date.now() - st.evAt >= 20000) { await loadEvents(); rerender(); }
     if (v === 'servers' && Date.now() - st.serversAt >= 4500) { await loadServers(); rerender(); }
+    if (v === 'schedule' && Date.now() - st.schedAt >= 30000 && !st.schedLoading) { st.schedLoading = true; try { await loadSched(); } finally { st.schedLoading = false; } rerender(); }
   }, 5000);
 
   document.addEventListener('toggle', e => {
@@ -2171,11 +2367,15 @@ const Dash = (() => {
   }
   document.addEventListener('change', e => {
     const t = e.target;
+    if (t.matches && t.matches('[data-schhost]')) { setSchedFilters({ host: t.value }); return; }
+    if (t.matches && t.matches('[data-schsortsel]')) { try { localStorage.setItem(SCHED_SORT_KEY, JSON.stringify({ key: t.value, dir: 'asc' })); } catch { /* storage off */ } rerender(); return; }
+    if (t.matches && t.matches('input[data-schtoggle]')) { setSchedFilters({ [t.dataset.schtoggle]: t.checked }); return; }
     if (t.matches && t.matches('[data-pf]') && !['minute', 'times', 'keep'].includes(t.dataset.pf) && planInput(t)) rerender();
   });
 
   document.addEventListener('input', e => {
     const t = e.target;
+    if (t.matches && t.matches('[data-schq]')) { setSchedFilters({ q: t.value }); return; }
     if (t.matches && t.matches('[data-pf]') && ['minute', 'times', 'keep'].includes(t.dataset.pf)) { if (planInput(t)) rerender(); return; }
     if (t.matches && t.matches('[data-filter-input]')) { st.filters[t.dataset.filterInput] = t.value; rerender(); return; }
     if (t.matches && t.matches('[data-askq]')) { st.askQ = t.value; rerender(); return; }
@@ -2228,6 +2428,32 @@ const Dash = (() => {
   const ACT_OK = { update: 'Update', 'update-security': 'Install', 'update-all': 'Run now', 'update-all-security': 'Install', 'pbs-update-all': 'Update', 'pbs-update-security': 'Install', shutdown: 'Shut down', reboot: 'Reboot' };
 
   document.addEventListener('click', async e => {
+    const sk = e.target.closest('[data-schkind]');
+    if (sk) {
+      const k = sk.dataset.schkind, f = schedFilters();
+      setSchedFilters({ kinds: !k ? [] : f.kinds.includes(k) ? f.kinds.filter(x => x !== k) : [...f.kinds, k] });
+      return;
+    }
+    const ss = e.target.closest('[data-schsort]');
+    if (ss) { setSchedSort(ss.dataset.schsort); return; }
+    if (e.target.closest('button[data-schtoggle]')) { const k = e.target.closest('button[data-schtoggle]').dataset.schtoggle; setSchedFilters({ [k]: !schedFilters()[k] }); return; }
+    if (e.target.closest('[data-schall]')) { st.schedAll = true; rerender(); return; }
+    const sseg = e.target.closest('[data-schrange] button, [data-schgroup] button, [data-schtz] button');
+    if (sseg) {
+      const wrap = sseg.closest('.seg');
+      const k = wrap.hasAttribute('data-schrange') ? 'range' : wrap.hasAttribute('data-schgroup') ? 'group' : 'tz';
+      setSchedFilters({ [k]: sseg.dataset.val });
+      return;
+    }
+    const srow = e.target.closest('[data-schrow]');
+    if (srow && !e.target.closest('a, button, input, select, .sch-detail')) {
+      const id = srow.dataset.schrow;
+      if (st.schedOpen.has(id)) st.schedOpen.delete(id); else st.schedOpen.add(id);
+      // a timeline row opens the job in the list below
+      if (srow.classList.contains('tl-row')) setTimeout(() => { const el = $(`.sch-table [data-schrow="${CSS.escape(id)}"], .sch-cards [data-schrow="${CSS.escape(id)}"]`); if (el && el.offsetParent) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 60);
+      rerender();
+      return;
+    }
     if (e.target.closest('[data-plan-jump]')) { e.preventDefault(); const c = document.getElementById('backup-plan'); if (c) c.scrollIntoView({ behavior: 'smooth' }); return; }
     const pa = e.target.closest('[data-plan-act]');
     if (pa) {

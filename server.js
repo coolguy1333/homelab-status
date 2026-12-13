@@ -31,6 +31,7 @@ const { createTools } = require('./lib/mcp');
 const { WebManagerFeed, monitorMatches } = require('./lib/webmanager');
 const { CIBroker } = require('./lib/cibroker');
 const { LocalCI } = require('./lib/ci');
+const { buildSchedule, noteHistory, everyText } = require('./lib/schedule');
 
 const truthy = v => /^(1|true|yes|on)$/i.test(String(v || '').trim());
 
@@ -171,7 +172,11 @@ if (MCP_ENABLED && PUBLIC_URL) {
   oauth = new OAuthStore(DATA_DIR, { redirectAllowlist: MCP_REDIRECT_ALLOWLIST, isAllowed: email => auth.isAllowedGrant(email) });
   connector = new Connector({
     publicUrl: PUBLIC_URL, auth, oauth, version: VERSION,
-    tools: createTools({ store, infra, webmanager, ci, ciBroker, version: VERSION, umHaUrl: UM_HA_URL }),
+    tools: createTools({
+      store, infra, webmanager, ci, ciBroker, version: VERSION, umHaUrl: UM_HA_URL, schedule: opts => scheduleView(opts),
+      // The connector's user (from its access token) sees commands only if they could control things on the dashboard.
+      canSeeCommands: who => Boolean(who && auth.isAllowedGrant(who.email) && (auth.mode === 'password' || auth.admins.length > 0)),
+    }),
     clientIp: req => clientIp(req), isSecure: req => isSecure(req),
   });
 }
@@ -546,6 +551,64 @@ function peerSummaries(authed) {
   }));
 }
 
+// ---------------------------------------------------------------- Schedule tab
+// Homelab Status's own timed work, as "every N" rows (lib/schedule.js merges these with the agents' and GitHub's).
+// Housekeeping (saving files, heartbeats, cleanup) is marked so the tab hides it by default.
+const PEER_POLL_MS = Math.max(1000, Number(process.env.PEER_POLL_MS) || 20000);
+function homelabJobs() {
+  const rows = [];
+  const self = 'Homelab Status';
+  const row = (id, name, everyMs, last, extra = {}) => rows.push({
+    id: `homelab:${id}`, kind: 'homelab', type: 'interval', name, where: self, host: self, everySec: Math.round(everyMs / 1000),
+    scheduleText: everyText(Math.round(everyMs / 1000)), schedule: null, enabled: true, heavy: false, housekeeping: false,
+    lastRun: last && last.t ? last : null, lastRuns: last && last.t ? [last] : [], ...extra,
+  });
+  for (const m of store.monitors) {
+    const raw = ((store.history[m.id] || {}).raw || []).slice(-10);
+    rows.push({
+      id: `monitor:${m.id}`, kind: 'homelab', type: 'monitor', name: `Check: ${m.name}`, where: self, host: self,
+      everySec: m.interval, scheduleText: everyText(m.interval), schedule: null, enabled: !m.paused, heavy: false, housekeeping: false,
+      command: `${String(m.type || '').toUpperCase()} ${m.target || ''}${m.port ? `:${m.port}` : ''}`.trim(), link: '#uptime',
+      lastRuns: raw.map(c => ({ t: c.t, end: typeof c.ms === 'number' ? c.t + c.ms : null, status: c.ok ? 'OK' : (c.msg ? `failed: ${String(c.msg).slice(0, 80)}` : 'failed') })),
+    });
+  }
+  if (ci.enabled) {
+    row('ci-poll', 'GitHub Actions poll (Local CI)', ci.pollMs, ci.polledAt ? { t: ci.polledAt, end: null, status: ci.error ? `error: ${ci.error}` : 'OK' } : null,
+      { command: 'runners, runs and jobs of every repository; the repository list every 10 minutes', link: '#ci' });
+    const si = ci.schedulesInfo();
+    row('ci-schedules', 'Scheduled workflows refresh', si.everyMs, si.checkedAt ? { t: si.checkedAt, end: null, status: si.errors.length ? `${si.errors.length} repo(s) failed` : 'OK' } : null,
+      { command: 'reads the "on: schedule" lines of every workflow and their last scheduled runs' });
+  }
+  if (webmanager.enabled) {
+    const last = Math.max(0, ...((webmanager.view().servers || []).map(x => x.checkedAt || 0)));
+    row('webmanager', 'WebManager status feed', webmanager.pollMs, last ? { t: last, end: null, status: null } : null, { command: 'GET /status/v1 on each WebManager server', link: '#webmanager' });
+  }
+  if (PEER_URLS.length) {
+    const last = Math.max(0, ...peerHub.entries().map(p => p.checkedAt || 0));
+    row('peers', 'Peer servers poll', PEER_POLL_MS, last ? { t: last, end: null, status: null } : null, { command: `GET /api/peer-status on ${PEER_URLS.length} peer(s)` });
+  }
+  if (infra.enabled) row('agent-offline', 'Agent offline check', 60e3, null, { command: 'alerts when an agent has not reported for 15 minutes' });
+  row('heartbeat', 'Uptime heartbeat', selfTracker.heartbeatMs, store.self && store.self.lastHeartbeat ? { t: store.self.lastHeartbeat, end: null, status: null } : null,
+    { housekeeping: true, command: "records this server's own uptime (data/self.json)" });
+  row('save-history', 'Save check history', 30e3, null, { housekeeping: true, command: 'data/history.json' });
+  row('flush-logs', 'Save agent logs, events and schedule history', 20e3, null, { housekeeping: true, command: 'data/agentlogs.json, events.json, checks.json, schedule-history.json' });
+  row('cleanup', 'Session and sign-in cleanup', 10 * 60e3, null, { housekeeping: true, command: 'drops expired sessions and OAuth codes' });
+  return rows;
+}
+
+// The Schedule tab / list_schedule view. Every call also notes the runs it sees (rows whose source reports only
+// the newest run build up their last 10 that way); a timer does that every 10 minutes too.
+function scheduleView({ from, to, frequent } = {}) {
+  const agents = infra.agentStates();
+  const runLists = Object.fromEntries(agents.map(a => [a.name, infra.runList(a.name)]));
+  const view = buildSchedule({ agents, scans: infra.scheduleScans(), runLists, ci: ci.scheduledWorkflows(), homelab: homelabJobs(), history: infra.scheduleHistory },
+    { from, to, frequent, now: Date.now() });
+  if (noteHistory(infra.scheduleHistory, view)) infra.scheduleHistoryDirty = true;
+  view.ci = ci.schedulesInfo();
+  view.webmanager = webmanager.enabled ? { note: "WebManager's status feed doesn't list its scheduled jobs (certificate renewals, backups, source checks); when it runs in an LXC container on a host with agent 1.26+, that container's own timers and cron are listed under Container." } : null;
+  return view;
+}
+
 // ---------------------------------------------------------------- http plumbing
 
 const MIME = {
@@ -618,7 +681,7 @@ function isSecure(req) {
 // app.js?v=<content hash> from index.html makes every release a new URL.
 const ASSET_VERSION = (() => {
   const h = crypto.createHash('sha1');
-  for (const f of ['app.js', 'dashboard.js', 'style.css']) { try { h.update(fs.readFileSync(path.join(PUBLIC_DIR, f))); } catch { /* missing file: served as 404 later */ } }
+  for (const f of ['app.js', 'dashboard.js', 'schedule-core.js', 'style.css']) { try { h.update(fs.readFileSync(path.join(PUBLIC_DIR, f))); } catch { /* missing file: served as 404 later */ } }
   return h.digest('hex').slice(0, 10);
 })();
 
@@ -632,7 +695,7 @@ function serveStatic(req, res, pathname) {
     if (err) return send(res, 404, 'Not found');
     const ext = path.extname(file);
     if (file === path.join(PUBLIC_DIR, 'index.html')) {
-      data = Buffer.from(data.toString('utf8').replace(/((?:src|href)="(?:app\.js|dashboard\.js|style\.css))"/g, `$1?v=${ASSET_VERSION}"`));
+      data = Buffer.from(data.toString('utf8').replace(/((?:src|href)="(?:app\.js|dashboard\.js|schedule-core\.js|style\.css))"/g, `$1?v=${ASSET_VERSION}"`));
     }
     res.writeHead(200, {
       ...SECURITY_HEADERS,
@@ -935,6 +998,27 @@ async function handleApi(req, res, url) {
     return send(res, 200, { agents, backups: backupView(agents), backupPlan: infra.backupPlanView(), services: infra.services(), core: infra.coreSummary(), chats: infra.chatList(), updateLease: infra.leaseInfo(), agentAccess: store.settings.agentAccess || '', serverTime: Date.now() });
   }
 
+  // The Schedule tab: every timed job (signed-in only, whatever PUBLIC_DASHBOARD says: it lists hosts, containers
+  // and the commands jobs run). ?range=6h|24h|7d (default 24h) or ?from=&to= (ISO 8601, at most 8 days), &frequent=1
+  // to include the runs of jobs that run more often than every 15 minutes.
+  if (p === '/api/schedule' && method === 'GET') {
+    if (needAuth()) return;
+    const now = Date.now();
+    const q = url.searchParams;
+    const spans = { '6h': 6 * 3600e3, '24h': 24 * 3600e3, '7d': 7 * 24 * 3600e3 };
+    const time = v => (/^\d{10,15}$/.test(v) ? Number(v) : Date.parse(v));   // ISO 8601 or ms since 1970
+    let from = q.get('from') ? time(q.get('from')) : now;
+    let to = q.get('to') ? time(q.get('to')) : from + (spans[q.get('range')] || spans['24h']);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return send(res, 400, { error: 'from/to must be ISO 8601 times or ms since 1970, to after from' });
+    from = Math.max(from, now - 864e5);
+    to = Math.min(to, from + 8 * 864e5);
+    const view = scheduleView({ from, to, frequent: q.get('frequent') === '1' });
+    // Commands can hold more than a schedule (paths, hosts, users): only for people who may control things.
+    if (!canControl) for (const j of view.jobs) { j.command = null; j.user = null; }
+    view.canSeeCommands = canControl;
+    return send(res, 200, view);
+  }
+
   // WebManager's status feed: signed-in only (like /api/infra), whatever PUBLIC_DASHBOARD says. Never part of
   // /api/status, /api/peer-status or the monitor sync.
   if (p === '/api/webmanager' && method === 'GET') {
@@ -1102,6 +1186,8 @@ server.listen(PORT, HOST, () => {
   webmanager.start();
   ci.start();
   setInterval(() => store.saveHistory(), 30e3).unref();
+  // Note the runs the Schedule tab's rows report, even while nobody has the tab open (see scheduleView).
+  setInterval(() => { try { scheduleView(); } catch (err) { console.error('[schedule]', err.message); } }, 10 * 60e3).unref();
 
   const shown = HOST === '0.0.0.0' || HOST === '::' ? 'localhost' : HOST;
   console.log(`Homelab Status v${VERSION} running at http://${shown}:${PORT}`);

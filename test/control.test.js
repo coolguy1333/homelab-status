@@ -7,7 +7,8 @@ const crypto = require('crypto');
 const http = require('http');
 const path = require('path');
 const { spawn } = require('child_process');
-const { tmpDir } = require('./fixtures');
+const { tmpDir, writeFixtures } = require('./fixtures');
+const fs = require('fs');
 
 const TEAM = 'https://team.cloudflareaccess.com';
 const AUD = 'aud-control-tests';
@@ -205,4 +206,33 @@ test('backup plan: only JSON is accepted (CSRF), and the plan is saved off', asy
   assert.equal(bad.status, 400);   // only jobs it manages can be overwritten
   const infra = await s.call('GET', '/api/infra', { headers: h });
   assert.equal(infra.body.backupPlan.enabled, true);
+});
+
+test('schedule: signed-in only (never public), commands and users only for people who may control', async t => {
+  const dir = tmpDir('hs-sched-');
+  writeFixtures(dir);
+  fs.writeFileSync(path.join(dir, 'schedule.json'), JSON.stringify({ connector1: { t: Date.now(), jobs: [
+    { id: 'host|cron:a', kind: 'cron', type: 'cron', name: 'backup-db.sh', host: 'GOD', where: 'GOD', schedule: '30 2 * * *', scheduleText: 'daily at 02:30', parsed: true, tz: 'UTC', command: '/usr/local/bin/backup-db.sh --password=***', user: 'root' },
+  ] } }));
+  const s = await startServer({ ADMIN_EMAILS: 'owner@example.com', DATA_DIR: dir });
+  t.after(() => s.stop());
+  assert.equal((await s.call('GET', '/api/schedule')).status, 401);
+  const owner = await s.call('GET', '/api/schedule?range=7d', { headers: asUser('owner@example.com') });
+  assert.equal(owner.status, 200);
+  assert.equal(owner.body.canSeeCommands, true);
+  const job = owner.body.jobs.find(j => j.name === 'backup-db.sh');
+  assert.equal(job.command, '/usr/local/bin/backup-db.sh --password=***');
+  assert.equal(job.runs.length, 7);
+  assert.ok(owner.body.to - owner.body.from <= 8 * 86400e3);
+  assert.equal((await s.call('GET', '/api/schedule', { headers: asUser('stranger@example.com') })).status, 401);
+  const viewer = await s.call('GET', '/api/schedule', { headers: asToken });   // signed in, view only
+  assert.equal(viewer.status, 200);
+  assert.equal(viewer.body.canSeeCommands, false);
+  assert.ok(viewer.body.jobs.length > 0);
+  assert.ok(viewer.body.jobs.every(j => !j.command && !j.user), 'viewer sees no commands');
+  assert.ok(!JSON.stringify(viewer.body).includes('--password'));
+  // the window is clamped: at most a day back and 8 days long
+  const wide = await s.call('GET', `/api/schedule?from=${Date.now() - 90 * 86400e3}&to=${Date.now() + 90 * 86400e3}`, { headers: asUser('owner@example.com') });
+  assert.equal(wide.status, 200);
+  assert.ok(wide.body.from >= Date.now() - 86400e3 - 60e3 && wide.body.to - wide.body.from <= 8 * 86400e3);
 });
