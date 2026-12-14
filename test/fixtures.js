@@ -60,7 +60,7 @@ function writeFixtures(dir, { monitors = 3, events = 30, logLines = 300, now = D
   ];
   const report = (node) => ({
     agent: node, agentVersion: '1.14.0', generatedAt: now,
-    host: { node, ip: '192.168.10.23', cpu: 0.123, memory: { total: 64e9, used: 32e9 }, storage: [{ name: 'local', total: 100, used: 95 }, { name: 'data', total: 100, used: 10 }], rebootRequired: true },
+    host: { node, ip: '192.168.1.23', cpu: 0.123, memory: { total: 64e9, used: 32e9 }, storage: [{ name: 'local', total: 100, used: 95 }, { name: 'data', total: 100, used: 10 }], rebootRequired: true },
     containers,
     ...(node === 'HELP' ? { vms } : {}),
     pending: [
@@ -71,7 +71,7 @@ function writeFixtures(dir, { monitors = 3, events = 30, logLines = 300, now = D
     backups: {
       jobs: [{ id: 'backup-1', schedule: '02:00', storage: 'pbs', enabled: true, covers: [200, 201] }],
       tasks: [{ upid: 'u1', t: now - 2 * H, status: 'job errors', vmid: 201 }, { upid: 'u2', t: now - 3 * H, status: 'OK', vmid: 200 }],
-      pbs: [{ storage: 'pbs', server: '192.168.10.50', datastore: 'main', reachable: true, total: 100, used: 50, checkedAt: now }],
+      pbs: [{ storage: 'pbs', server: '192.168.1.50', datastore: 'main', reachable: true, total: 100, used: 50, checkedAt: now }],
       backupStale: false, unreachableStorage: ['nfs-old'],
     },
     usage: {
@@ -105,19 +105,19 @@ function writeFixtures(dir, { monitors = 3, events = 30, logLines = 300, now = D
   w('runlogs.json', { connector1: { abc123: { id: 'abc123', t: now - 2 * H, end: now - H, kind: 'run', mode: 'auto', title: 'Nightly update run', level: 'error', summary: 'ct3 ROLLED BACK', done: 4, total: 4, log } } });
   w('checks.json', {
     svc: {
-      'connector1|200:80': { agent: 'connector1', key: '200:80', info: { container: 'ct0', vmid: 200, ip: '192.168.10.100', port: 80, proc: 'nginx' }, r: [[now - 20e3, 0, null]], d: {}, status: 'down', since: now - 600e3, fails: 3, lastSeen: now - 20e3 },
-      'connector2|102:3389': { agent: 'connector2', key: '102:3389', info: { container: 'vm-desktop', vmid: 102, ip: '192.168.10.150', port: 3389, proc: 'rdp', guest: 'vm' }, r: [[now - 20e3, 0, null]], d: {}, status: 'down', since: now - 300e3, fails: 4, lastSeen: now - 20e3 },
-      'connector1|200:ping': { agent: 'connector1', key: '200:ping', info: { container: 'ct0', vmid: 200, ip: '192.168.10.100', port: 0, proc: 'ping' }, r: [[now - 20e3, 1, 0.4]], d: {}, status: 'up', since: now - 9e6, fails: 0, lastSeen: now - 20e3 },
+      'connector1|200:80': { agent: 'connector1', key: '200:80', info: { container: 'ct0', vmid: 200, ip: '192.168.1.100', port: 80, proc: 'nginx' }, r: [[now - 20e3, 0, null]], d: {}, status: 'down', since: now - 600e3, fails: 3, lastSeen: now - 20e3 },
+      'connector2|102:3389': { agent: 'connector2', key: '102:3389', info: { container: 'vm-desktop', vmid: 102, ip: '192.168.1.150', port: 3389, proc: 'rdp', guest: 'vm' }, r: [[now - 20e3, 0, null]], d: {}, status: 'down', since: now - 300e3, fails: 4, lastSeen: now - 20e3 },
+      'connector1|200:ping': { agent: 'connector1', key: '200:ping', info: { container: 'ct0', vmid: 200, ip: '192.168.1.100', port: 0, proc: 'ping' }, r: [[now - 20e3, 1, 0.4]], d: {}, status: 'up', since: now - 9e6, fails: 0, lastSeen: now - 20e3 },
     },
-    core: { HOLY: { name: 'HOLY', ip: '192.168.10.50', role: 'PBS', by: { connector1: { t: now - 20e3, ok: false } }, r: [[now - 20e3, 0, 0]], d: {}, status: 'down', since: now - 900e3 } },
+    core: { HOLY: { name: 'HOLY', ip: '192.168.1.50', role: 'PBS', by: { connector1: { t: now - 20e3, ok: false } }, r: [[now - 20e3, 0, 0]], d: {}, status: 'down', since: now - 900e3 } },
   });
 }
 
 // What um-ha answers on 127.0.0.1:8099.
-const haRole = now => ({ role: 'primary', epoch: now - 86400e3, preferred: true, app: true, syncedAt: null, self: '192.168.10.214', time: now });
+const haRole = now => ({ role: 'primary', epoch: now - 86400e3, preferred: true, app: true, syncedAt: null, self: '192.168.1.214', time: now });
 const haCluster = now => ({
   self: { hostname: 'um1', label: 'GOD · CT 214', role: 'primary', app: true, update: { state: 'current' }, time: now },
-  peer: { hostname: 'um2', label: 'HELP · CT 215', ip: '192.168.10.215', role: 'replica', app: false, syncedAt: now - 3000, time: now, reachable: true, update: { state: 'current' } },
+  peer: { hostname: 'um2', label: 'HELP · CT 215', ip: '192.168.1.215', role: 'replica', app: false, syncedAt: now - 3000, time: now, reachable: true, update: { state: 'current' } },
 });
 
 module.exports = { SECRETS, env, tmpDir, writeFixtures, haRole, haCluster };

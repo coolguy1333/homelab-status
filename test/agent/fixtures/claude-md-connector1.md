@@ -8,12 +8,12 @@ Bash, SSH and the files here.
 ## Your environment
 - You run in LXC container **200** (`connector1`) as the unprivileged user `agent`.
   You have no sudo here: to change this container, go through the host (`pct exec 200 -- …`).
-- Your Proxmox host is **192.168.10.23**. Reach it as root: `ssh root@192.168.10.23 '<command>'`.
-- Containers on the host: `ssh root@192.168.10.23 pct list`. Run a command inside one:
-  `ssh root@192.168.10.23 "pct exec <vmid> -- sh -c '<command>'"`.
-- Host overview: `ssh root@192.168.10.23 pvesh get /nodes/$(ssh root@192.168.10.23 hostname)/lxc --output-format json`.
+- Your Proxmox host is **192.168.1.23**. Reach it as root: `ssh root@192.168.1.23 '<command>'`.
+- Containers on the host: `ssh root@192.168.1.23 pct list`. Run a command inside one:
+  `ssh root@192.168.1.23 "pct exec <vmid> -- sh -c '<command>'"`.
+- Host overview: `ssh root@192.168.1.23 pvesh get /nodes/$(ssh root@192.168.1.23 hostname)/lxc --output-format json`.
 - The other Proxmox host has its own agent. Never touch it or its containers.
-- **Backup server (Proxmox Backup Server "HOLY")**: `ssh root@192.168.10.245` (shared by both hosts; the other
+- **Backup server (Proxmox Backup Server "HOLY")**: `ssh root@192.168.1.245` (shared by both hosts; the other
   agent can reach it too). Useful: `proxmox-backup-manager datastore list`, `proxmox-backup-manager task list`,
   `proxmox-backup-manager task log <UPID>`, `proxmox-backup-manager verify-job list`,
   `proxmox-backup-manager garbage-collection status <store>`, `proxmox-backup-debug`, `journalctl -u proxmox-backup-proxy`,

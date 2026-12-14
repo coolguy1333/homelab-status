@@ -166,10 +166,17 @@ DNS=$(awk '/^nameserver/{print $2}' /etc/resolv.conf | grep -E '^[0-9.]+$' | pas
 # This container's own LAN subnet (e.g. 192.168.1.0/24). Tunnels (cloudflared, playit) on the connectors
 # forward to services there, so the subnet stays reachable; every other private network is blocked.
 LAN=$(ip -4 -o route show scope link dev eth0 2>/dev/null | awk '{print $1}' | grep -E '^[0-9.]+/[0-9]+$' | head -1)
-# 192.168.10.0/24 (the servers' LAN) is always allowed, even if eth0 had no route yet when this ran.
-LAN_RULE="ip daddr 192.168.10.0/24 accept"
-[ -n "$LAN" ] && [ "$LAN" != 192.168.10.0/24 ] && LAN_RULE="$LAN_RULE
-    ip daddr $LAN accept"
+# config.json "lan_subnet" (the servers' LAN, e.g. 192.168.1.0/24) is always allowed, even if eth0 had no
+# route yet when this ran. Without it, only the detected subnet is allowed.
+LAN_FIXED=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1])).get("lan_subnet") or "").strip())' \
+  "$A/config.json" 2>/dev/null | grep -E '^[0-9.]+/[0-9]+$' || true)
+LAN_RULE=""; LAN_SEEN=""
+for net in $LAN_FIXED $LAN; do
+  case " $LAN_SEEN " in *" $net "*) continue ;; esac
+  LAN_SEEN="$LAN_SEEN $net"
+  LAN_RULE="${LAN_RULE:+$LAN_RULE
+    }ip daddr $net accept"
+done
 DNS_RULES=""
 [ -n "$DNS" ] && DNS_RULES="ip daddr { $DNS } meta l4proto { udp, tcp } th dport 53 accept"
 cat > /etc/nftables.conf <<EOF

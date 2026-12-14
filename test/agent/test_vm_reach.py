@@ -23,9 +23,9 @@ def load():
     spec = importlib.util.spec_from_file_location("hl_agent_reach_test", SRC)
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
-    hl.CFG = {"name": "connector2", "host": "192.168.10.81"}
+    hl.CFG = {"name": "connector2", "host": "192.168.1.81"}
     hl.log = lambda *a, **k: None
-    hl.LOCAL_NETS = [ipaddress.ip_network("192.168.10.0/24")]
+    hl.LOCAL_NETS = [ipaddress.ip_network("192.168.1.0/24")]
     return hl
 
 
@@ -42,7 +42,7 @@ class ListenFilter(unittest.TestCase):
 class ViaHost(unittest.TestCase):
     def test_routing_choice(self):
         hl = load()
-        self.assertFalse(hl.via_host("192.168.10.20"))   # own subnet: checked here
+        self.assertFalse(hl.via_host("192.168.1.20"))   # own subnet: checked here
         self.assertTrue(hl.via_host("10.200.1.10"))      # isolated SDN zone: from the host
         self.assertFalse(hl.via_host("8.8.8.8"))         # public: here
         self.assertFalse(hl.via_host("not-an-ip"))
@@ -70,7 +70,7 @@ class HostProbe(unittest.TestCase):
 
     def test_host_unreachable_leaves_checks_out(self):
         hl = load()
-        hl.ssh = lambda *a, **k: (255, "ssh: connect to host 192.168.10.81 port 22: No route to host")
+        hl.ssh = lambda *a, **k: (255, "ssh: connect to host 192.168.1.81 port 22: No route to host")
         self.assertIsNone(hl.host_probe([("10.200.1.10", 22)]))
         hl.check_services.__globals__["_probe"] = lambda *a, **k: True
         out = hl.check_services([{"key": "900:22", "ip": "10.200.1.10", "port": 22, "guest": "vm", "vmid": 900}])
@@ -89,14 +89,14 @@ class CheckServices(unittest.TestCase):
         hl.socket.create_connection = lambda addr, timeout=None: (here.append(addr), Ok())[1]
         try:
             out = hl.check_services([
-                {"key": "212:80", "ip": "192.168.10.20", "port": 80},
+                {"key": "212:80", "ip": "192.168.1.20", "port": 80},
                 {"key": "900:22", "ip": "10.200.1.10", "port": 22, "guest": "vm"},
                 {"key": "900:1716", "ip": "10.200.1.10", "port": 1716, "guest": "vm"},
             ])
         finally:
             hl.socket.create_connection = real_conn
         by = {r["key"]: r for r in out}
-        self.assertEqual(here, [("192.168.10.20", 80)])
+        self.assertEqual(here, [("192.168.1.20", 80)])
         self.assertTrue(by["212:80"]["ok"])
         self.assertTrue(by["900:22"]["ok"] and by["900:22"]["via"] == "host")
         self.assertFalse(by["900:1716"]["ok"])

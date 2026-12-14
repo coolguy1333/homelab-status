@@ -34,8 +34,8 @@ def load(tmp):
     spec = importlib.util.spec_from_file_location("hl_agent_pbs_jobs_test", SRC)
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
-    hl.CFG = {"name": "connector1", "host": "192.168.10.23", "token": "t", "pbs_updates": True,
-              "pbs": {"server": "192.168.10.245"}}
+    hl.CFG = {"name": "connector1", "host": "192.168.1.23", "token": "t", "pbs_updates": True,
+              "pbs": {"server": "192.168.1.245"}}
     hl.BASE, hl.STATE_FILE, hl.LOCK_FILE = tmp, os.path.join(tmp, "state.json"), os.path.join(tmp, ".lock")
     hl.events = []
     hl.event = lambda level, msg, s=None: hl.events.append((level, msg))
@@ -300,7 +300,7 @@ class OwnerLoop(Base):
 
         def ssh_json(cmd, *a, **k):
             if cmd.startswith("pvesh get /storage/HOLY"):
-                return {"type": "pbs", "server": "192.168.10.245", "datastore": "WD-8tb"}
+                return {"type": "pbs", "server": "192.168.1.245", "datastore": "WD-8tb"}
             if "/cluster/backup" in cmd:
                 return copy.deepcopy(self.pve_jobs)
             if "/cluster/resources" in cmd:

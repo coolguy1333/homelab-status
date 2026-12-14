@@ -15,7 +15,7 @@ def load():
     spec = importlib.util.spec_from_file_location("hl_agent_merge_test", SRC)
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
-    hl.CFG = {"name": "connector1", "host": "192.168.10.23", "site_urls": [], "token": "t", "quick_answers": True}
+    hl.CFG = {"name": "connector1", "host": "192.168.1.23", "site_urls": [], "token": "t", "quick_answers": True}
     hl.log = lambda *a, **k: None
     hl.sync_now = lambda: None
     hl.cmd_report = lambda *a, **k: None

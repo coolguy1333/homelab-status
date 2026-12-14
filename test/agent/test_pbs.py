@@ -24,7 +24,7 @@ def load(busy_checks=0, policy=None):
     spec = importlib.util.spec_from_file_location("hl_agent_pbs_test", SRC)
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
-    hl.CFG = {"name": "connector1", "pbs_updates": True, "pbs": {"server": "192.168.10.245"}}
+    hl.CFG = {"name": "connector1", "pbs_updates": True, "pbs": {"server": "192.168.1.245"}}
     hl.log = hl.plog = lambda *a, **k: None
     hl.progress = lambda *a, **k: None
     hl.sync_now = lambda *a, **k: None
@@ -129,7 +129,7 @@ class PbsInstallTest(unittest.TestCase):
     def test_failure_is_logged_and_raised(self):
         hl, st, cmds = load()
         def boom(cmd, timeout=120):
-            return 255, "ssh: connect to host 192.168.10.245 port 22: No route to host"
+            return 255, "ssh: connect to host 192.168.1.245 port 22: No route to host"
         hl.pbs_ssh = boom
         with self.assertRaises(RuntimeError):
             hl.pbs_install("full", "owner")

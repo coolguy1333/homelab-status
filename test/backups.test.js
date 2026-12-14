@@ -21,7 +21,7 @@ function job(over = {}) {
 function agent(name, node, jobs, schedule = {}, extra = {}) {
   return { name, configured: true, online: true, runs: [], report: { host: { node }, backups: { jobs, ...extra }, schedule } };
 }
-const pbs = { storage: 'HOLY', server: '192.168.10.245', datastore: 'WD-8tb', reachable: true, checkedAt: NOW,
+const pbs = { storage: 'HOLY', server: '192.168.1.245', datastore: 'WD-8tb', reachable: true, checkedAt: NOW,
   details: { gc: [{ store: 'WD-8tb', schedule: '05:15', scheduleText: 'daily at 05:15', next: NOW + 23 * H, runs24: [NOW + 23 * H], tz: 'America/Chicago' }],
     jobs: [{ type: 'prune', id: 'keep-wd8tb', store: 'WD-8tb', schedule: '03:30', keep: 'last 12, daily 14, weekly 8, monthly 6', next: NOW + 21 * H, runs24: [NOW + 21 * H] },
       { type: 'verify', id: 'v-1', store: 'WD-8tb', schedule: '06:00', last: NOW - 5 * 60e3, lastStart: NOW - 10 * 60e3, next: NOW + 24 * H - 10 * 60e3, runs24: [NOW + 24 * H - 10 * 60e3] }] } };
