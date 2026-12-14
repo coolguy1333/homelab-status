@@ -338,8 +338,16 @@ class OwnerLoop(Base):
         self.assertEqual({j["key"]: j.get("wouldBe") for j in rep["pbs"]["jobs"]}["verify:v-bda203d3-391e"], "06:30")
         self.assertEqual(rep["preview"]["templates"], [899])
         s["backupPlan"] = self.bp(True, 2)
+        s["slow"] = {"t": 123}
         self.hl.manage_backups(s)
         self.assertEqual((self.pbs.sched("gc:WD-8tb"), self.pbs.sched("verify:v-bda203d3-391e")), ("04:00", "06:30"))
+        self.assertEqual(s["slow"]["t"], 0)                             # pages get the new times on the next report
+        self.assertNotIn("moved", s["managedBackups"]["pbs"])
+        s["slow"]["t"] = 456
+        real_apply, self.hl.apply_backup_plan = self.hl.apply_backup_plan, lambda *a, **k: []   # Proxmox side unchanged
+        self.hl.manage_backups(s)                                       # nothing moved: no extra refresh
+        self.hl.apply_backup_plan = real_apply
+        self.assertEqual(s["slow"]["t"], 456)
         rep = self.hl.managed_report(s)
         self.assertEqual(rep["pbsTimes"]["gc:WD-8tb"], {"orig": "05:15", "set": "04:00"})
         self.assertEqual(rep["pbs"]["backupLen"], 27)                   # 700 s + 15 min
@@ -347,6 +355,7 @@ class OwnerLoop(Base):
         s["backupPlan"] = self.bp(False, 3)
         self.hl.manage_backups(s)
         self.assertEqual([self.pbs.sched(j["key"]) for j in LIVE], ["05:15", "06:00", "03:30", "06:00"])
+        self.assertEqual(s["slow"]["t"], 0)
         self.assertEqual(self.hl.managed_report(s)["pbsTimes"], {})
 
     def test_plan_on_another_storage_touches_nothing(self):

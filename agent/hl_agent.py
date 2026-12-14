@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.27.0"
+VERSION = "1.27.1"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -1050,13 +1050,13 @@ def arrange_pbs_jobs(s, plan, store, live, lens, busy, run=None):
     or None for a preview. Returns the report: one entry per job on the store, and notes."""
     mb = s.setdefault("managedBackups", {})
     track = mb.setdefault("pbsTimes", {}) if run else dict(mb.get("pbsTimes") or {})
-    notes, rows = [], []
+    notes, rows, moved = [], [], []
     by_key = {j["key"]: j for j in live if j.get("store") == store}
     if run:
         # Jobs it moved on a datastore the plan no longer writes to get their old times back.
         other = [k for k, t in track.items() if t.get("store") != store]
         if other:
-            restore_pbs_jobs(s, live, run, keys=other, why="the plan writes to another datastore now")
+            moved += restore_pbs_jobs(s, live, run, keys=other, why="the plan writes to another datastore now")
         for key in [k for k in track if k not in by_key]:
             t = track.pop(key)
             event("warn", f"Backup plan: {pbs_job_words(t['kind'], t['id'])} no longer exists on the backup server, "
@@ -1119,8 +1119,9 @@ def arrange_pbs_jobs(s, plan, store, live, lens, busy, run=None):
         rec.pop("drift", None)
         row.update(schedule=sched, setByPlan=True, orig=rec["orig"])
         prev, j["cur"] = j["cur"], m
+        moved.append(j["key"])
         event("info", f"Backup plan: moved {words} from {_fmt_hm(prev)} to {_fmt_hm(m)} ({why})", s)
-    return {"store": store, "jobs": rows, "notes": notes}
+    return {"store": store, "jobs": rows, "notes": notes, "moved": moved}
 
 
 def restore_pbs_jobs(s, live, run, keys=None, why=None):
@@ -1281,8 +1282,8 @@ def manage_pbs_jobs(s, bp, guests, active):
         return
     on = bool(bp.get("enabled"))
     if not on:
-        if mb.get("pbsTimes"):
-            restore_pbs_jobs(s, pbs_live_jobs(), lambda c: pbs_ssh(c, 120))
+        if mb.get("pbsTimes") and restore_pbs_jobs(s, pbs_live_jobs(), lambda c: pbs_ssh(c, 120)):
+            (s.get("slow") or {})["t"] = 0   # the Backups page and Schedule tab show the old times on the next report
         if mb.get("pbsTimes"):
             return   # a failure: try again next time
     store, why = plan_pbs_store(plan)
@@ -1299,6 +1300,8 @@ def manage_pbs_jobs(s, bp, guests, active):
     if on:
         live = pbs_live_jobs()   # fresh: a time changed by hand must not be overwritten from a 30-minute-old copy
     rep = arrange_pbs_jobs(s, plan, store, live, inp["lens"], busy, (lambda c: pbs_ssh(c, 120)) if on else None)
+    if rep.pop("moved", None):
+        (s.get("slow") or {})["t"] = 0   # read the backup server again on the next report, so pages show the new times
     rep.update(busy=busy, backupLen=inp["backup"], preLens=inp["pre"], t=now_ms())
     mb["pbs"] = rep
 
