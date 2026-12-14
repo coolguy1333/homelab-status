@@ -5,8 +5,8 @@ containers. One serves the site while the other keeps a live copy, ready to take
 
 | | Host | CT | IP | Role |
 | --- | --- | --- | --- | --- |
-| **UptimeMonitor** | GOD | 214 | 192.168.1.213 | preferred primary |
-| **UptimeMonitor2** | HELP | 215 | 192.168.1.110 | replica |
+| **UptimeMonitor** | GOD | 214 | 192.168.1.30 | preferred primary |
+| **UptimeMonitor2** | HELP | 215 | 192.168.1.31 | replica |
 
 ```text
 Cloudflare ──tunnel──▶ cloudflared (connector1 / connector2)
@@ -77,8 +77,8 @@ anything for the other server to that server's `/control` with the shared token.
 As root in each container, from a checkout of this repo, with the same token on both:
 
 ```bash
-UM_HA_TOKEN=<shared secret> UM_HA_LABEL="GOD · CT 214" bash deploy/uptime-ha/install.sh 192.168.1.213 192.168.1.110 preferred --primary   # CT 214
-UM_HA_TOKEN=<shared secret> UM_HA_LABEL="HELP · CT 215" bash deploy/uptime-ha/install.sh 192.168.1.110 192.168.1.213                     # CT 215
+UM_HA_TOKEN=<shared secret> UM_HA_LABEL="GOD · CT 214" bash deploy/uptime-ha/install.sh 192.168.1.30 192.168.1.31 preferred --primary   # CT 214
+UM_HA_TOKEN=<shared secret> UM_HA_LABEL="HELP · CT 215" bash deploy/uptime-ha/install.sh 192.168.1.31 192.168.1.30                     # CT 215
 ```
 
 `--primary` only matters on the very first install. Re-running the installer keeps the data, the

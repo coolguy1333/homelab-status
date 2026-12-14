@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install / upgrade the homelab agent automation on a connector container. Run as root in the connector.
 #   bash install.sh <name> <proxmox-host-ip> <own-vmid> [update-time HH:MM] [site-url ...]
-#   e.g. bash install.sh connector1 192.168.1.23 200 04:00 https://status.example.com
+#   e.g. bash install.sh connector1 192.168.1.10 200 04:00 https://status.example.com
 #   bash install.sh --print-claude-md [config.json]   print the CLAUDE.md this config renders (installs nothing)
 # Re-running keeps the existing token and config, and updates the scripts, units, and firewall.
 #
