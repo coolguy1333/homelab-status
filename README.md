@@ -93,8 +93,8 @@ Add this repository as a source, choose **Deploy as an app**, then set the varia
 Then point each agent at the site (on each connector, as root):
 
 ```bash
-bash /root/hl-agent-src/install.sh connector1 192.168.10.23 200 04:30 https://status.example.com   # on connector1
-bash /root/hl-agent-src/install.sh connector2 192.168.10.81 203 05:00 https://status.example.com   # on connector2
+bash /root/hl-agent-src/install.sh connector1 192.168.1.10 200 04:30 https://status.example.com   # on connector1
+bash /root/hl-agent-src/install.sh connector2 192.168.1.11 203 05:00 https://status.example.com   # on connector2
 ```
 
 The fourth argument is the nightly update time (`HH:MM`, default `04:00`). Put it **between backups**, not on a

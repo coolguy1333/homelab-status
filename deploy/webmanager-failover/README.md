@@ -6,8 +6,8 @@ of the two hosts is down.
 
 | Piece | Where | What it does |
 | --- | --- | --- |
-| WebManager primary | CT 212 on GOD, `192.168.10.20:8080` | Normal primary |
-| WebManager replica | CT 213 on HELP, `192.168.10.116:8080` | `setup.sh --replica-of`, app hosting on, so it mirrors the database, sites and app data |
+| WebManager primary | CT 212 on GOD, `192.168.1.20:8080` | Normal primary |
+| WebManager replica | CT 213 on HELP, `192.168.1.21:8080` | `setup.sh --replica-of`, app hosting on, so it mirrors the database, sites and app data |
 | `wm-ha` | both WebManager CTs | Promotes the replica / demotes a stale primary, publishes the role |
 | HAProxy | Connector1 (CT 200) and Connector2 (CT 203), `127.0.0.1:8081` | Sends tunnel traffic to the active primary |
 | Cloudflare tunnel | runs on both connectors | WebManager hostnames point at `http://localhost:8081` |
@@ -64,8 +64,8 @@ Install or update (as root inside each WebManager CT):
 ```bash
 bash install.sh <this server's IP> <the other server's IP>
 # (WM_REPO=<WebManager git URL> only if /root/webmanager isn't cloned yet; GATEWAY defaults to the default route)
-# CT 212: bash install.sh 192.168.10.20 192.168.10.116 preferred
-# CT 213: bash install.sh 192.168.10.116 192.168.10.20
+# CT 212: bash install.sh 192.168.1.20 192.168.1.21 preferred
+# CT 213: bash install.sh 192.168.1.21 192.168.1.20
 ```
 
 Logs: `journalctl -u wm-ha`. Config: `/etc/wm-ha.conf` (`FAIL_AFTER`, `MIN_FAILS`, `PREFERRED`, `FAILBACK_AFTER`, `GATEWAY`).
@@ -80,8 +80,8 @@ written next to it as `haproxy.cfg.new` so you can diff it. `--print` only print
 
 ```bash
 # on each connector, as root (this homelab's addresses):
-bash install-haproxy.sh --webmanager 192.168.10.20,192.168.10.116 --status 192.168.10.213,192.168.10.110 \
-  --status-host upt.webmgr.dev --proxmox 192.168.10.81,192.168.10.23
+bash install-haproxy.sh --webmanager 192.168.1.20,192.168.1.21 --status 192.168.1.30,192.168.1.31 \
+  --status-host upt.webmgr.dev --proxmox 192.168.1.11,192.168.1.10
 ```
 
 It listens on loopback only, so the connectors' nftables rules don't change. The
@@ -93,8 +93,8 @@ nginx routes the request to the site gateway and returns 404.
 ## Proxmox web UI failover
 
 The same HAProxy also listens on `127.0.0.1:8006` (TCP passthrough). It
-sends traffic to HELP (`192.168.10.81:8006`) and switches to GOD
-(`192.168.10.23:8006`) when HELP's UI stops answering. GOD and HELP form one
+sends traffic to HELP (`192.168.1.11:8006`) and switches to GOD
+(`192.168.1.10:8006`) when HELP's UI stops answering. GOD and HELP form one
 cluster (HELLLLP), so either UI manages both hosts and a login works on
 either. Open consoles stay on the host they started on, and new
 connections move over.
@@ -105,14 +105,14 @@ quorum returns (or `pvecm expected 1` is run on the surviving host).
 
 ## Cloudflare tunnel
 
-Every public hostname that used to point at `http://192.168.10.20:8080` must
+Every public hostname that used to point at `http://192.168.1.20:8080` must
 point at `http://localhost:8081`:
 
 `webmgr.dev`, `web.mhsit.club`, `mhsit.club`, `print-away.com`, `mhscraft.cc`,
 `fingland.cc`, `mhstoday.com`, `fantasy-frc.com`, and the `*.` wildcard of each.
 
 `pm.mhsit.club`, `pve.mhsit.club` and `proxmox.mhsit.club` (formerly
-`https://192.168.10.81:8006`) must point at `https://localhost:8006`, with
+`https://192.168.1.11:8006`) must point at `https://localhost:8006`, with
 "No TLS Verify" kept on.
 
 ## Caveats

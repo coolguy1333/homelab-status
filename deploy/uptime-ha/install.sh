@@ -3,8 +3,8 @@
 # Run as root inside the container, from a checkout of this repo:
 #
 #   UM_HA_TOKEN=<shared secret> [UM_HA_LABEL="GOD · CT 214"] [UM_REPO=<git URL>] bash deploy/uptime-ha/install.sh <this server's IP> <the other server's IP> [preferred] [--primary]
-#     UptimeMonitor  (GOD):  ... install.sh 192.168.10.X 192.168.10.Y preferred --primary
-#     UptimeMonitor2 (HELP): ... install.sh 192.168.10.Y 192.168.10.X
+#     UptimeMonitor  (GOD):  ... install.sh 192.168.1.X 192.168.1.Y preferred --primary
+#     UptimeMonitor2 (HELP): ... install.sh 192.168.1.Y 192.168.1.X
 #
 # The app's settings go in /etc/uptime-monitor.env (same file on both servers; see README.md).
 # --primary only matters on the very first install (no /var/lib/um-ha/state.json yet).

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install / upgrade the homelab agent automation on a connector container. Run as root in the connector.
 #   bash install.sh <name> <proxmox-host-ip> <own-vmid> [update-time HH:MM] [site-url ...]
-#   e.g. bash install.sh connector1 192.168.10.23 200 04:00 https://status.example.com
+#   e.g. bash install.sh connector1 192.168.1.10 200 04:00 https://status.example.com
 #   bash install.sh --print-claude-md [config.json]   print the CLAUDE.md this config renders (installs nothing)
 # Re-running keeps the existing token and config, and updates the scripts, units, and firewall.
 #
@@ -163,7 +163,7 @@ EOF
 # ---- firewall: this container may reach only its Proxmox host, DNS, and the internet.
 command -v nft >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nftables >/dev/null
 DNS=$(awk '/^nameserver/{print $2}' /etc/resolv.conf | grep -E '^[0-9.]+$' | paste -sd, -)
-# This container's own LAN subnet (e.g. 192.168.10.0/24). Tunnels (cloudflared, playit) on the connectors
+# This container's own LAN subnet (e.g. 192.168.1.0/24). Tunnels (cloudflared, playit) on the connectors
 # forward to services there, so the subnet stays reachable; every other private network is blocked.
 LAN=$(ip -4 -o route show scope link dev eth0 2>/dev/null | awk '{print $1}' | grep -E '^[0-9.]+/[0-9]+$' | head -1)
 # 192.168.10.0/24 (the servers' LAN) is always allowed, even if eth0 had no route yet when this ran.
