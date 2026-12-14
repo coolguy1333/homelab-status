@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.26.0"
+VERSION = "1.27.0"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -642,7 +642,7 @@ MANAGED_ID = "hls-backup-{}"
 UPDATE_WINDOW_MIN = 60    # a run starting less than this after a host's update time would meet its update
 SLOT_MAX_MIN = 120        # a run more than this before an update is done by then
 JOB_KEYS = ("schedule", "storage", "mode", "comment", "enabled", "all", "exclude", "vmid", "prune-backups",
-            "notification-mode", "notes-template")
+            "notification-mode", "notes-template", "repeat-missed")
 KEEP_PLAN = (("keepLast", "keep-last"), ("keepHourly", "keep-hourly"), ("keepDaily", "keep-daily"),
              ("keepWeekly", "keep-weekly"), ("keepMonthly", "keep-monthly"), ("keepYearly", "keep-yearly"))
 
@@ -664,8 +664,8 @@ def plan_covers(plan, guests):
     return {v for v in guests if v in set(g.get("vmids") or [])}
 
 
-def plan_jobs(plan, update_times, guests):
-    """The Proxmox jobs a plan means: [{"id", "fields"}], plus notes for the dashboard.
+def plan_run_minutes(plan, update_times):
+    """The plan's run start times (minutes after midnight) and notes for the dashboard.
     update_times: {host: "HH:MM"}. A run is left out when a host's nightly update falls in its slot (from its
     start up to the next start, at most SLOT_MAX_MIN) or starts less than UPDATE_WINDOW_MIN after an update,
     so for every 2 hours on the hour and updates at 04:30 / 05:00 the 04:00 run is skipped. If that would leave
@@ -694,11 +694,19 @@ def plan_jobs(plan, update_times, guests):
         keep, skip = starts, {}
     for st, why in sorted(skip.items()):
         notes.append(f"No run at {_fmt_hm(st)}: {', '.join(why)}.")
+    return keep, notes
+
+
+def plan_jobs(plan, update_times, guests):
+    """The Proxmox jobs a plan means: [{"id", "fields"}], plus notes for the dashboard (see plan_run_minutes for
+    the runs left out around the nightly updates)."""
+    keep, notes = plan_run_minutes(plan, update_times)
     covered = plan_covers(plan, guests)
     if not covered:
         return [], notes + ["The plan covers no guest that exists now."]
+    # repeat-missed: a run missed while the host was off runs when it is back (as the hand-made job did).
     base = {"storage": plan.get("storage"), "mode": plan.get("mode") or "snapshot", "comment": MANAGED_COMMENT,
-            "enabled": "1", "notes-template": "{{guestname}}"}
+            "enabled": "1", "notes-template": "{{guestname}}", "repeat-missed": "1"}
     g = plan.get("guests") or {}
     if g.get("all"):
         base["all"] = "1"
@@ -733,7 +741,7 @@ def norm_job(j):
             v = ",".join(f"{pk}={v[pk]}" for _, pk in KEEP_PLAN if v.get(pk) not in (None, "", 0, "0"))
         if k == "enabled":
             v = "1" if v in (None, 1, "1", True) else "0"
-        if k == "all":
+        if k in ("all", "repeat-missed"):
             v = "1" if v in (1, "1", True) else None
         if v not in (None, ""):
             out[k] = str(v)
@@ -866,21 +874,27 @@ def manage_backups(s):
         return
     bp = s.get("backupPlan")
     mb = s.get("managedBackups") or {}
-    if not bp and not mb.get("managed") and not mb.get("replaced"):
+    if not bp and not mb.get("managed") and not mb.get("replaced") and not mb.get("pbsTimes"):
         return
-    active = bp and (bp.get("enabled") or mb.get("managed") or mb.get("replaced"))
+    active = bp and (bp.get("enabled") or mb.get("managed") or mb.get("replaced") or mb.get("pbsTimes"))
     prev = mb.get("preview") or {}
     if not active and prev.get("rev") == (bp or {}).get("rev") and now_ms() - prev.get("t", 0) < 30 * 60e3:
         return   # off: refresh the preview when the plan changes or every 30 min
     jobs = ssh_json("pvesh get /cluster/backup --output-format json")
-    guests = {int(r["vmid"]): r.get("node") for r in ssh_json("pvesh get /cluster/resources --type vm --output-format json")
-              if not r.get("template") and str(r.get("vmid", "")).isdigit()}
+    res = [r for r in ssh_json("pvesh get /cluster/resources --type vm --output-format json") if str(r.get("vmid", "")).isdigit()]
+    guests = {int(r["vmid"]): r.get("node") for r in res if not r.get("template")}
+    templates = sorted(int(r["vmid"]) for r in res if r.get("template"))
     if active:
         if apply_backup_plan(s, bp, jobs, guests, lambda c: ssh(c, 120)):
             jobs = ssh_json("pvesh get /cluster/backup --output-format json")
             (s.get("slow") or {})["t"] = 0   # show the new jobs on the next report
+    try:
+        manage_pbs_jobs(s, bp, guests, active)
+    except Exception as e:
+        log(f"backup server jobs: {e!r}")
+        s.setdefault("managedBackups", {})["pbs"] = {"jobs": [], "notes": [f"Backup server jobs could not be checked: {str(e)[:160]}"]}
     mb = s.setdefault("managedBackups", {})
-    pv = plan_preview(bp, jobs, guests, mb) or {}
+    pv = plan_preview(bp, jobs, guests, mb, templates) or {}
     mb["preview"] = {**pv, "rev": (bp or {}).get("rev"), "t": now_ms()}
 
 
@@ -892,11 +906,13 @@ def managed_report(s):
     return {"owner": True, "enabled": bool(bp.get("enabled")), "planRev": bp.get("rev"), "appliedRev": mb.get("appliedRev"),
             "managed": sorted(mb.get("managed") or {}), "replaced": list(mb.get("replaced") or []),
             "drift": mb.get("drift") or {}, "error": mb.get("error"), "notes": mb.get("notes") or [],
-            "preview": mb.get("preview"), "at": mb.get("at")}
+            "preview": mb.get("preview"), "at": mb.get("at"), "pbs": mb.get("pbs"),
+            "pbsTimes": {k: {"orig": v.get("orig"), "set": v.get("set")} for k, v in (mb.get("pbsTimes") or {}).items()}}
 
 
-def plan_preview(bp, jobs, guests, mb):
-    """What Turn on would do (or does): the managed jobs, the runs left out, and the jobs it replaces."""
+def plan_preview(bp, jobs, guests, mb, templates=()):
+    """What Turn on would do (or does): the managed jobs, the runs left out, and the jobs it replaces. With "all
+    guests", vzdump also backs up templates (the hand-made "all" jobs did too): they are listed, not counted."""
     plan = (bp or {}).get("plan") or {}
     if not plan:
         return None
@@ -907,7 +923,384 @@ def plan_preview(bp, jobs, guests, mb):
              and job_cover_set(j, guests) and job_cover_set(j, guests) <= covered]
     return {"jobs": [{"id": d["id"], **d["fields"],
                       "scheduleText": describe_calendar(parse_calendar(d["fields"]["schedule"]))} for d in desired],
-            "notes": notes, "wouldReplace": would, "covers": len(covered)}
+            "notes": notes, "wouldReplace": would, "covers": len(covered),
+            "templates": [v for v in templates if (plan.get("guests") or {}).get("all")
+                          and v not in set((plan.get("guests") or {}).get("exclude") or [])]}
+
+
+# ------------------------------------------------------------ backup server jobs kept clear of the plan (1.27.0)
+# While the plan is on, the agent that manages the backup server also times garbage collection, verify and prune
+# on the plan's datastore so that none of them runs while a plan backup or a host's pre-update backups write to
+# it, nor at the same time as another of them. A job's length is the longest of its last 14 runs plus a margin;
+# the plan's backup runs and each host's nightly update (with its pre-update backups) are measured the same way.
+# A job keeps its time while that time is free; only a clash moves it, to the nearest free quarter hour. The
+# times it replaced are saved and put back when the plan is turned off. A job on another datastore, a job whose
+# schedule isn't "once a day at one time", or one changed by hand on the backup server is never touched, and
+# nothing is ever deleted.
+PBS_KINDS = ("prune", "gc", "verify")      # also the order in which jobs keep their times
+PBS_TASK_TYPE = {"gc": "garbage_collection", "verify": "verificationjob", "prune": "prunejob"}
+PBS_WORDS = {"gc": "garbage collection", "verify": "verify job", "prune": "prune job"}
+PBS_GRID_MIN = 15
+PBS_HISTORY_RUNS = 14
+PBS_MARGIN_MIN = 15
+PBS_MARGIN_PART = 0.25
+PBS_DEFAULT_MIN = {"prune": 10, "gc": 30, "verify": 60, "backup": 30, "update": 30}   # no runs known yet
+PBS_SLOT_SLACK_MIN = 3     # a scheduled backup task starts at most this long after its slot
+PBS_LENGTHS_EVERY = 30 * 60e3
+PBS_KEY_RE = re.compile(r"^(gc|verify|prune):[A-Za-z0-9_.-]{1,64}$")
+
+
+def pbs_job_words(kind, jid):
+    return f"{PBS_WORDS.get(kind, kind)} {jid}" if kind != "gc" else f"garbage collection on {jid}"
+
+
+def run_window_min(durations_s, default_min):
+    """How long to keep free for a job: the longest of its last PBS_HISTORY_RUNS runs (newest first; default_min
+    when none is known) plus a margin of PBS_MARGIN_MIN or PBS_MARGIN_PART of it, whichever is more. Minutes."""
+    d = [x for x in (durations_s or []) if isinstance(x, (int, float)) and x >= 0][:PBS_HISTORY_RUNS]
+    longest = max(d) / 60 if d else float(default_min)
+    return int(-(-(longest + max(PBS_MARGIN_MIN, longest * PBS_MARGIN_PART)) // 1))
+
+
+def windows_clash(a_start, a_len, b_start, b_len):
+    """Two daily windows (minutes after midnight, minutes long) overlap, across midnight too."""
+    return (a_start - b_start) % 1440 < b_len or (b_start - a_start) % 1440 < a_len
+
+
+def daily_time(schedule):
+    """A backup server schedule that runs once a day (or on some weekdays) at one time -> (weekday part, minute
+    after midnight); anything else (several times a day, monthly, unreadable) -> None."""
+    ev = " ".join(str(schedule or "").split()).lower()
+    ev = CAL_WORDS.get(ev, ev)
+    spec = parse_calendar(ev)
+    if (not spec or spec["year"] is not None or len(spec["hour"]) != 1 or len(spec["minute"]) != 1
+            or spec["month"] != frozenset(range(1, 13)) or spec["day"] != frozenset(range(1, 32))):
+        return None
+    toks = ev.split(" ")
+    prefix = toks[0] if toks[0][:1].isalpha() else ""
+    return prefix, next(iter(spec["hour"])) * 60 + next(iter(spec["minute"]))
+
+
+def with_time(prefix, minute):
+    return f"{prefix} {_fmt_hm(minute)}".strip()
+
+
+def plan_busy(plan, update_times, backup_len, pre_lens):
+    """What writes to the plan's datastore each day: its backup runs (backup_len minutes each) and, when the plan
+    backs containers up before their updates, each host's update window (pre_lens {host: minutes}).
+    [{"start", "len", "what"}]"""
+    starts, _ = plan_run_minutes(plan, update_times)
+    busy = [{"start": st, "len": backup_len, "what": f"the backups at {_fmt_hm(st)}"} for st in starts]
+    if plan.get("preUpdateBackup"):
+        for host, ut in sorted((update_times or {}).items()):
+            try:
+                u = _hm(ut)
+            except (ValueError, AttributeError):
+                continue
+            busy.append({"start": u, "len": int(pre_lens.get(host) or run_window_min([], PBS_DEFAULT_MIN["update"])),
+                         "what": f"{host}'s pre-update backups at {ut}"})
+    return busy
+
+
+def pick_pbs_times(jobs, busy, grid=PBS_GRID_MIN):
+    """jobs: [{"key", "kind", "time" (wanted minute), "len", "pinned"}]; busy: plan_busy(). A job whose wanted time
+    is free of the busy windows and of the jobs already kept (times set on the Backups page first, then in
+    PBS_KINDS order) keeps it; the others, longest first,
+    go to the free quarter hour nearest to it (earlier on a tie). {key: minute, or None when nothing is free}."""
+    taken = [(b["start"], b["len"]) for b in busy]
+    placed, out, later = [], {}, []
+
+    def free(st, ln):
+        return not any(windows_clash(st, ln, s, l) for s, l in taken + placed)
+
+    for j in sorted(jobs, key=lambda j: (not j.get("pinned"), PBS_KINDS.index(j["kind"]), j["key"])):
+        if free(j["time"], j["len"]):
+            placed.append((j["time"], j["len"]))
+            out[j["key"]] = j["time"]
+        else:
+            later.append(j)
+    for j in sorted(later, key=lambda j: (-j["len"], j["key"])):
+        cands = [m for m in range(0, 1440, grid) if free(m, j["len"])]
+        if not cands:
+            out[j["key"]] = None
+            continue
+        best = min(cands, key=lambda m: (min((m - j["time"]) % 1440, (j["time"] - m) % 1440),
+                                         0 if (j["time"] - m) % 1440 <= 720 else 1))
+        placed.append((best, j["len"]))
+        out[j["key"]] = best
+    return out
+
+
+def clash_words(minute, length, busy, others):
+    hit = [b["what"] for b in busy if windows_clash(minute, length, b["start"], b["len"])]
+    hit += [w for st, ln, w in others if windows_clash(minute, length, st, ln)]
+    return ", ".join(hit[:3]) or "another job"
+
+
+def pbs_cmd(kind, jid, sched):
+    q = shlex.quote
+    if kind == "gc":
+        return f"proxmox-backup-manager datastore update {q(jid)} --gc-schedule {q(sched)}"
+    return f"proxmox-backup-manager {kind}-job update {q(jid)} --schedule {q(sched)}"
+
+
+def arrange_pbs_jobs(s, plan, store, live, lens, busy, run=None):
+    """Keep the backup server jobs on `store` clear of `busy` (plan on). live: [{"key", "kind", "id", "store",
+    "schedule"}] as the backup server has them; lens: {key: minutes}; run(cmd) -> (rc, out) on the backup server,
+    or None for a preview. Returns the report: one entry per job on the store, and notes."""
+    mb = s.setdefault("managedBackups", {})
+    track = mb.setdefault("pbsTimes", {}) if run else dict(mb.get("pbsTimes") or {})
+    notes, rows = [], []
+    by_key = {j["key"]: j for j in live if j.get("store") == store}
+    if run:
+        # Jobs it moved on a datastore the plan no longer writes to get their old times back.
+        other = [k for k, t in track.items() if t.get("store") != store]
+        if other:
+            restore_pbs_jobs(s, live, run, keys=other, why="the plan writes to another datastore now")
+        for key in [k for k in track if k not in by_key]:
+            t = track.pop(key)
+            event("warn", f"Backup plan: {pbs_job_words(t['kind'], t['id'])} no longer exists on the backup server, "
+                          "so its old time can't be put back", s)
+    pinned = {k: v for k, v in (plan.get("pbsTimes") or {}).items() if isinstance(v, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v)}
+    jobs = []
+    for key, j in sorted(by_key.items()):
+        t = track.get(key)
+        row = {"key": key, "kind": j["kind"], "id": j["id"], "schedule": j.get("schedule"), "len": lens.get(key),
+               "orig": t["orig"] if t else None, "setByPlan": bool(t), "pinned": pinned.get(key)}
+        rows.append(row)
+        if t and j.get("schedule") != t["set"]:
+            row["drift"] = True
+            if run and not t.get("drift"):
+                t["drift"] = now_ms()
+                event("warn", f"Backup plan: {pbs_job_words(j['kind'], j['id'])} was changed on the backup server "
+                              f"(now {j.get('schedule') or 'no schedule'}); it is left as it is", s)
+            continue
+        dt = daily_time(j.get("schedule"))
+        if not dt:
+            if j.get("schedule"):
+                notes.append(f"{pbs_job_words(j['kind'], j['id'])} runs \"{j['schedule']}\", not once a day at one "
+                             "time, so the plan leaves it as it is.")
+            continue
+        row["time"] = _fmt_hm(dt[1])
+        want = _hm(pinned[key]) if key in pinned else dt[1]
+        jobs.append({"key": key, "kind": j["kind"], "id": j["id"], "time": want, "cur": dt[1], "prefix": dt[0], "pinned": key in pinned,
+                     "len": int(lens.get(key) or run_window_min([], PBS_DEFAULT_MIN[j["kind"]])), "row": row,
+                     "schedule": j.get("schedule")})
+    picked = pick_pbs_times(jobs, busy)
+    for j in jobs:
+        m, row = picked[j["key"]], j["row"]
+        words = pbs_job_words(j["kind"], j["id"])
+        if m is None:
+            notes.append(f"No free time for {words} (about {j['len']} min) between the backups: left at {_fmt_hm(j['cur'])}.")
+            s.setdefault("cooldown", {})
+            if run and cooled(s, f"pbs-nofree:{j['key']}", 86400):
+                event("warn", f"Backup plan: no free time for {words} between the backups and updates; "
+                              f"left at {_fmt_hm(j['cur'])}", s)
+            continue
+        row["time"] = _fmt_hm(m)
+        if m == j["cur"]:
+            continue
+        others = [(o["cur"], o["len"], pbs_job_words(o["kind"], o["id"])) for o in jobs if o is not j]
+        why = ("the time set on the Backups page" if j["key"] in pinned and m == j["time"]
+               else f"clear of {clash_words(j['cur'], j['len'], busy, others)}")
+        sched = with_time(j["prefix"], m)
+        if not run:
+            row["wouldBe"] = _fmt_hm(m)
+            row["why"] = why
+            continue
+        rc, out = run(pbs_cmd(j["kind"], j["id"], sched))
+        if rc != 0:
+            mb["error"] = f"moving {words} failed: {out[-200:]}"
+            event("error", f"Backup plan: moving {words} from {_fmt_hm(j['cur'])} to {_fmt_hm(m)} failed: {out[-200:]}", s)
+            row["time"] = _fmt_hm(j["cur"])
+            continue
+        rec = track.setdefault(j["key"], {"kind": j["kind"], "id": j["id"], "store": store, "orig": j["schedule"]})
+        rec["set"] = sched
+        rec.pop("drift", None)
+        row.update(schedule=sched, setByPlan=True, orig=rec["orig"])
+        prev, j["cur"] = j["cur"], m
+        event("info", f"Backup plan: moved {words} from {_fmt_hm(prev)} to {_fmt_hm(m)} ({why})", s)
+    return {"store": store, "jobs": rows, "notes": notes}
+
+
+def restore_pbs_jobs(s, live, run, keys=None, why=None):
+    """Plan off (or `keys` only, for `why`): put back the times it replaced, only where the job still has the time
+    the plan set."""
+    mb = s.setdefault("managedBackups", {})
+    track = mb.setdefault("pbsTimes", {})
+    by_key = {j["key"]: j for j in live}
+    done = []
+    pre = f"Backup plan ({why})" if why else "Backup plan off"
+    for key, t in sorted(track.items()):
+        if keys is not None and key not in keys:
+            continue
+        words = pbs_job_words(t["kind"], t["id"])
+        j = by_key.get(key)
+        if j is None:
+            event("warn", f"{pre}: {words} no longer exists on the backup server, so its time can't be put back", s)
+        elif j.get("schedule") != t["set"]:
+            event("warn", f"{pre}: {words} was changed on the backup server (now {j.get('schedule') or 'no schedule'}), "
+                          f"so it is left as it is instead of going back to {t['orig']}", s)
+        elif t["orig"] != t["set"]:
+            rc, out = run(pbs_cmd(t["kind"], t["id"], t["orig"]))
+            if rc != 0:
+                mb["error"] = f"putting back {words} failed: {out[-200:]}"
+                event("error", f"{pre}: putting {words} back to {t['orig']} failed: {out[-200:]}", s)
+                continue
+            event("info", f"{pre}: put {words} back from {t['set']} to {t['orig']}", s)
+            done.append(key)
+        track.pop(key)
+    return done
+
+
+def pbs_live_jobs():
+    """GC, verify and prune jobs as the backup server has them (API token, Audit role)."""
+    live = []
+    for d in pbs_api("config/datastore") or []:
+        live.append({"key": f"gc:{d.get('name')}", "kind": "gc", "id": d.get("name"), "store": d.get("name"),
+                     "schedule": d.get("gc-schedule")})
+    for kind in ("verify", "prune"):
+        for j in pbs_api(f"admin/{kind}") or []:
+            if j.get("disable"):
+                continue
+            live.append({"key": f"{kind}:{j.get('id')}", "kind": kind, "id": j.get("id"), "store": j.get("store"),
+                         "schedule": j.get("schedule")})
+    return [j for j in live if j["id"] and PBS_KEY_RE.match(j["key"])]
+
+
+def task_matches(t, j):
+    wid = str(t.get("worker_id") or "")
+    if j["kind"] == "gc":
+        return wid == j["store"]
+    return wid.endswith(":" + j["id"]) or (j["kind"] == "prune" and wid == j["store"])
+
+
+def pbs_job_lengths(live, tasks_by_type):
+    """{key: minutes} from the backup server's task list ({worker type: [task]})."""
+    out = {}
+    for j in live:
+        mine = sorted((t for t in tasks_by_type.get(PBS_TASK_TYPE[j["kind"]], []) if t.get("endtime") and task_matches(t, j)),
+                      key=lambda t: -t.get("starttime", 0))
+        out[j["key"]] = run_window_min([t["endtime"] - t["starttime"] for t in mine], PBS_DEFAULT_MIN[j["kind"]])
+    return out
+
+
+def backup_run_lengths(tasks_by_node, starts, tz):
+    """The plan's backup runs from the hosts' vzdump tasks: each run is every task that started within
+    PBS_SLOT_SLACK_MIN of one of `starts` (minutes after midnight in tz), on any host. For the newest
+    PBS_HISTORY_RUNS runs: (longest run in seconds, {host: its longest part}); (None, {}) if none is known."""
+    from datetime import datetime, timezone
+    runs = {}
+    for node, tasks in (tasks_by_node or {}).items():
+        for t in tasks or []:
+            st, end = t.get("starttime"), t.get("endtime")
+            if not st or not end or end < st or t.get("type", "vzdump") != "vzdump":
+                continue
+            loc = datetime.fromtimestamp(st, timezone.utc).astimezone(tz) if tz else datetime.fromtimestamp(st)
+            m = loc.hour * 60 + loc.minute
+            late = [(m - x) % 1440 for x in starts if (m - x) % 1440 <= PBS_SLOT_SLACK_MIN]
+            if not late:
+                continue
+            slot = (st // 60) * 60 - min(late) * 60
+            r = runs.setdefault(slot, {})
+            r[node] = max(r.get(node, 0), end - slot)
+    newest = sorted(runs, reverse=True)[:PBS_HISTORY_RUNS]
+    if not newest:
+        return None, {}
+    per = {}
+    for slot in newest:
+        for node, sec in runs[slot].items():
+            per[node] = max(per.get(node, 0), sec)
+    return max(max(runs[slot].values()) for slot in newest), per
+
+
+def plan_pbs_store(plan):
+    """The backup server datastore the plan writes to, if it is the one this agent manages; else (None, why)."""
+    st = plan.get("storage")
+    if not st:
+        return None, "no storage"
+    try:
+        cfg = ssh_json(f"pvesh get /storage/{shlex.quote(st)} --output-format json")
+    except Exception as e:
+        return None, f"storage {st} could not be read ({e})"
+    if not isinstance(cfg, dict) or cfg.get("type") != "pbs":
+        return None, f"storage {st} is not a backup server"
+    if cfg.get("server") != (CFG.get("pbs") or {}).get("server"):
+        return None, f"storage {st} is on another backup server"
+    return cfg.get("datastore"), None
+
+
+def pbs_inputs(s, bp, guests):
+    """Lengths for the plan's backup runs, the hosts' update windows and the backup server's jobs (refreshed every
+    30 minutes or when the plan changes)."""
+    mb = s.setdefault("managedBackups", {})
+    cache = mb.get("pbsLens") or {}
+    if cache.get("rev") == bp.get("rev") and now_ms() - cache.get("t", 0) < PBS_LENGTHS_EVERY and cache.get("upd") == bp.get("updateLengths"):
+        return cache
+    plan = bp.get("plan") or {}
+    live = pbs_live_jobs()
+    tasks = {}
+    for typ in PBS_TASK_TYPE.values():
+        tasks[typ] = pbs_api(f"nodes/localhost/tasks?typefilter={typ}&limit=200") or []
+    pve = {}
+    for node in sorted({n for n in guests.values() if n}):
+        try:
+            pve[node] = ssh_json(f"pvesh get /nodes/{shlex.quote(node)}/tasks --typefilter vzdump --limit 300 --output-format json", 120)
+        except Exception as e:
+            log(f"backup run lengths on {node}: {e}")
+    starts, _ = plan_run_minutes(plan, bp.get("updateTimes") or {})
+    longest, per = backup_run_lengths(pve, starts, host_zone())
+    pre = {}
+    for host in (bp.get("updateTimes") or {}):
+        upd = (bp.get("updateLengths") or {}).get(host)
+        upd_s = upd / 1000 if isinstance(upd, (int, float)) and upd > 0 else PBS_DEFAULT_MIN["update"] * 60
+        pre[host] = run_window_min([upd_s + per.get(host, longest or PBS_DEFAULT_MIN["backup"] * 60)], PBS_DEFAULT_MIN["update"])
+    cache = {"rev": bp.get("rev"), "t": now_ms(), "upd": bp.get("updateLengths"), "live": live,
+             "lens": pbs_job_lengths(live, tasks), "backup": run_window_min([longest] if longest else [], PBS_DEFAULT_MIN["backup"]),
+             "backupLongestS": longest, "pre": pre}
+    mb["pbsLens"] = cache
+    return cache
+
+
+def pbs_zone_ok():
+    """The backup server's schedules are read in its own time zone: only plan them when it is the hosts' zone."""
+    try:
+        tzname = str((pbs_api("nodes/localhost/time") or {}).get("timezone") or "").strip() or None
+    except Exception:
+        tzname = None
+    host = getattr(host_zone(), "key", None)
+    return (not tzname or not host or tzname == host), tzname
+
+
+def manage_pbs_jobs(s, bp, guests, active):
+    """The backup server part of the plan (owner agent only). Plan on: keep its jobs clear; off: put the saved
+    times back. Off and never on: a preview of what Turn on would move."""
+    mb = s.setdefault("managedBackups", {})
+    plan = (bp or {}).get("plan") or {}
+    if not plan:
+        return
+    on = bool(bp.get("enabled"))
+    if not on:
+        if mb.get("pbsTimes"):
+            restore_pbs_jobs(s, pbs_live_jobs(), lambda c: pbs_ssh(c, 120))
+        if mb.get("pbsTimes"):
+            return   # a failure: try again next time
+    store, why = plan_pbs_store(plan)
+    if not store:
+        mb["pbs"] = {"store": None, "jobs": [], "notes": [f"Backup server jobs: the plan's {why}, so they are left as they are."]}
+        return
+    ok, tzname = pbs_zone_ok()
+    if not ok:
+        mb["pbs"] = {"store": store, "jobs": [], "notes": [f"The backup server runs on {tzname} time, not the hosts': its jobs are left as they are."]}
+        return
+    inp = pbs_inputs(s, bp, guests)
+    busy = plan_busy(plan, bp.get("updateTimes") or {}, inp["backup"], inp["pre"])
+    live = [dict(j) for j in inp["live"]]
+    if on:
+        live = pbs_live_jobs()   # fresh: a time changed by hand must not be overwritten from a 30-minute-old copy
+    rep = arrange_pbs_jobs(s, plan, store, live, inp["lens"], busy, (lambda c: pbs_ssh(c, 120)) if on else None)
+    rep.update(busy=busy, backupLen=inp["backup"], preLens=inp["pre"], t=now_ms())
+    mb["pbs"] = rep
 
 
 def split_calendar_tz(event):
@@ -1783,6 +2176,22 @@ def split_unfinished(items):
     return done, unfinished
 
 
+RUN_SETTLE_MS = 15 * 60e3   # a scheduled backup run is read again this long after it started
+
+
+def backup_ran_since(slow, now):
+    """A Proxmox backup job was due to start since the backups were last read (and has had RUN_SETTLE_MS to
+    finish): read them again now, so the job's last run shows within minutes instead of up to 30."""
+    t0 = slow.get("t", 0)
+    for j in slow.get("jobs") or []:
+        if not j.get("enabled") or j.get("source") not in ("cluster", "node"):
+            continue
+        for t in (j.get("runs24") or []) + (j.get("nextRuns") or [])[:1]:
+            if t0 < t + RUN_SETTLE_MS <= now:
+                return True
+    return False
+
+
 def collect_slow(s, node, host, containers, force=False, vms=()):
     """Backups, backup jobs/tasks and snapshots: refreshed every 30 minutes. What to monitor (services, public
     hostnames, WebManager sites) comes from discovery(), which has its own schedule. VMs get backups (read-only),
@@ -1801,7 +2210,7 @@ def collect_slow(s, node, host, containers, force=False, vms=()):
             log(f"schedule scan failed: {e!r}")
             s["schedScan"] = {**sched, "discT": disc.get("t")}
     slow = s.get("slow") or {}
-    if not force and now_ms() - slow.get("t", 0) < 30 * 60e3:
+    if not force and now_ms() - slow.get("t", 0) < 30 * 60e3 and not backup_ran_since(slow, now_ms()):
         slow.update(services=disc["services"], public=disc["public"], webmanager=disc["webmanager"])
         s["slow"] = slow
         return slow
@@ -2038,6 +2447,7 @@ def pbs_details(datastore):
                         "estimatedFull": d.get("estimated-full-date"), "error": d.get("error")}
                        for d in (out.get("usage") or [])],
         "gc": [{"store": g.get("store"), "state": g.get("last-run-state"), "last": (g.get("last-run-endtime") or 0) * 1000 or None,
+                "lastStart": upid_start(g.get("upid")) if g.get("upid") else None,
                 "next": (g.get("next-run") or 0) * 1000 or None, "removed": g.get("removed-bytes"), "pending": g.get("pending-bytes")}
                for g in (out.get("gc") or [])],
         "jobs": [{"type": typ, "id": j.get("id"), "store": j.get("store"), "schedule": j.get("schedule"),

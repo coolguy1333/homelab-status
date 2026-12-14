@@ -65,6 +65,8 @@ __HA_PAIRS__
    it. **Never delete backups, snapshots, namespaces or datastores, never change retention/prune settings, and
    never touch disks/pools** unless the owner explicitly asks for exactly that in this conversation. Backups are
    the last line of defence. If unsure, explain and give a hand-off plan instead.
+   While the dashboard's backup plan is on, it sets the times of garbage collection, verify and prune on the
+   plan's datastore (kept clear of the backups): don't change those times here; a fixed time goes on the plan card.
    Its own package updates and reboots are handled like a Proxmox host's (agent with `"pbs_updates": true` only):
    checked nightly, then **approval** on the dashboard (`pbs-update` / `pbs-reboot`). Don't run them without that.
 <!-- endif -->
