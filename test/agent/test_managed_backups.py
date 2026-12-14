@@ -35,9 +35,9 @@ def load(tmp):
     spec = importlib.util.spec_from_file_location("hl_agent_managed_test", SRC)
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
-    hl.CFG = {"name": "connector1", "host": "192.168.10.23", "site_urls": ["https://example.invalid"], "token": "t",
+    hl.CFG = {"name": "connector1", "host": "192.168.1.23", "site_urls": ["https://example.invalid"], "token": "t",
               "exclude_vmids": [], "self_vmid": 200, "backup_wait_min": 30,
-              "pbs_updates": True, "pbs": {"server": "192.168.10.245"}}
+              "pbs_updates": True, "pbs": {"server": "192.168.1.245"}}
     hl.DRY = False
     hl.BASE, hl.STATE_FILE, hl.LOCK_FILE = tmp, os.path.join(tmp, "state.json"), os.path.join(tmp, ".lock")
     hl.events = []

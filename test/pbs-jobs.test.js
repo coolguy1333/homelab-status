@@ -34,7 +34,7 @@ function planJob(over = {}) {
     lastRun: { t: at('22:00') - 24 * H, end: at('22:00') - 24 * H + 12 * MIN, status: 'OK' }, ...over };
 }
 function pbsDetails(verifyAt = '06:00') {
-  return { storage: 'HOLY', server: '192.168.10.245', datastore: 'WD-8tb', reachable: true, checkedAt: NOW, details: {
+  return { storage: 'HOLY', server: '192.168.1.245', datastore: 'WD-8tb', reachable: true, checkedAt: NOW, details: {
     gc: [{ store: 'WD-8tb', schedule: '04:00', scheduleText: 'daily at 04:00', next: at('04:00'), runs24: [at('04:00')], tz: TZ, last: NOW - 20 * H, lastStart: NOW - 20 * H - 5 * MIN }],
     jobs: [{ type: 'verify', id: 'v-bda203d3-391e', store: 'WD-8tb', schedule: verifyAt, scheduleText: `daily at ${verifyAt}`, next: at(verifyAt), runs24: [at(verifyAt)], tz: TZ,
       last: NOW - 22 * H + 27 * MIN, lastStart: NOW - 22 * H },
@@ -110,7 +110,7 @@ test('nightlyLength: the longest of the newest 14 nightly runs, not the backup s
 // ------------------------------------------------------------ shown as set by the plan
 test('Backups page: a job whose time the plan set says so, with the old time', () => {
   const jobs = jobsView(agents());
-  const gc = jobs.find(j => j.key === 'pbs:192.168.10.245:gc:WD-8tb');
+  const gc = jobs.find(j => j.key === 'pbs:192.168.1.245:gc:WD-8tb');
   assert.deepEqual(gc.planSet, { orig: '05:15', set: '04:00' });
   assert.equal(gc.target, 'HOLY (WD-8tb)');
   assert.equal(jobs.find(j => j.id === 'v-bda203d3-391e').planSet, null);
@@ -118,7 +118,7 @@ test('Backups page: a job whose time the plan set says so, with the old time', (
   const row = backupView(agents(), NOW).timeline.rows.find(r => r.kind === 'pbs' && /Garbage/.test(r.label));
   assert.match(row.sub, /set by the backup plan/);
   const sched = buildSchedule({ agents: agents() }, { now: NOW });
-  const sr = sched.jobs.find(j => j.id === 'backup:pbs:192.168.10.245:gc:WD-8tb');
+  const sr = sched.jobs.find(j => j.id === 'backup:pbs:192.168.1.245:gc:WD-8tb');
   assert.match(sr.name, /\(time set by the backup plan\)$/);
   assert.ok(sr.detail.some(d => /it was 05:15 and goes back when the plan is turned off/.test(d)));
 });

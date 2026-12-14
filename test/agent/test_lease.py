@@ -17,7 +17,7 @@ def load():
     spec = importlib.util.spec_from_file_location("hl_agent_under_test", SRC)
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
-    hl.CFG = {"name": "connector2", "host": "192.168.10.81", "site_urls": ["https://example.invalid"], "token": "t",
+    hl.CFG = {"name": "connector2", "host": "192.168.1.81", "site_urls": ["https://example.invalid"], "token": "t",
               "exclude_vmids": [], "self_vmid": 203}
     hl.DRY = False
     # The agent's own view of the clock, so a test can fake time without touching the real time module.
@@ -70,7 +70,7 @@ class LeaseTests(unittest.TestCase):
         import threading as th
         self._orig_event = th.Event
         th.Event = FastEvent
-        self.hl.cx = lambda vmid, cmd, t=0: (0, "/etc/um-ha.conf 192.168.10.213\nHA-CHECKED\n")
+        self.hl.cx = lambda vmid, cmd, t=0: (0, "/etc/um-ha.conf 192.168.1.213\nHA-CHECKED\n")
         self.hl.peer_healthy = lambda kind, ip: (True, "primary")
 
     def tearDown(self):

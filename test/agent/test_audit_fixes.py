@@ -24,7 +24,7 @@ def load():
     spec = importlib.util.spec_from_file_location("hl_agent_audit_test", SRC)
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
-    hl.CFG = {"name": "connector1", "host": "192.168.10.23"}
+    hl.CFG = {"name": "connector1", "host": "192.168.1.23"}
     hl.log = lambda *a, **k: None
     return hl
 
