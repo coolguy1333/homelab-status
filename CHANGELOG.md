@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.32.1](https://github.com/coolguy1333/homelab-status/compare/v2.32.0...v2.32.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **agent:** show moved backup server times on the next report (agent 1.27.1) ([9b34506](https://github.com/coolguy1333/homelab-status/commit/9b3450673bd696dbd0f92c84906538e90929be0f))
+* **agent:** show moved backup server times on the next report (agent 1.27.1) ([c3228a3](https://github.com/coolguy1333/homelab-status/commit/c3228a3fea7cbc5e7326f0415d5b5b121fcaddd8))
+
 ## [2.32.0](https://github.com/coolguy1333/homelab-status/compare/v2.31.0...v2.32.0) (2026-12-14)
 
 
