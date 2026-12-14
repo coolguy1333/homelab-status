@@ -70,8 +70,38 @@ class InstallDefaultsTest(unittest.TestCase):
     def test_new_installs_get_no_core_servers_or_backup_server(self):
         src = open(INSTALL).read()
         self.assertIn('cfg.setdefault("core", [])', src)
-        self.assertNotIn("192.168.1.245", src)
+        self.assertNotRegex(src, r'"server":\s*"\d')   # no backup server address built in
         self.assertNotIn('"HOLY"', src)
+
+
+class InstallLanRuleTest(unittest.TestCase):
+    """install.sh's firewall: config.json lan_subnet and the detected eth0 subnet are allowed, once each."""
+
+    def rules(self, cfg, lan):
+        src = open(INSTALL).read()
+        block = src[src.index("LAN_FIXED="):src.index("\ndone\n", src.index("LAN_FIXED=")) + 6]
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "config.json"), "w") as f:
+                json.dump(cfg, f)
+            out = subprocess.run(["bash", "-c", 'set -euo pipefail\n' + block + '\nprintf "%s" "$LAN_RULE"'],
+                                 env={"PATH": os.environ["PATH"], "A": d, "LAN": lan},
+                                 capture_output=True, text=True, check=True).stdout
+        return [line.strip() for line in out.splitlines() if line.strip()]
+
+    def test_setting_and_detected_subnet(self):
+        self.assertEqual(self.rules({"lan_subnet": "192.168.1.0/24"}, "10.0.5.0/24"),
+                         ["ip daddr 192.168.1.0/24 accept", "ip daddr 10.0.5.0/24 accept"])
+
+    def test_same_subnet_once(self):
+        self.assertEqual(self.rules({"lan_subnet": "192.168.1.0/24"}, "192.168.1.0/24"), ["ip daddr 192.168.1.0/24 accept"])
+
+    def test_setting_without_route_yet(self):
+        self.assertEqual(self.rules({"lan_subnet": "192.168.1.0/24"}, ""), ["ip daddr 192.168.1.0/24 accept"])
+
+    def test_no_setting_uses_detected_and_bad_values_are_ignored(self):
+        self.assertEqual(self.rules({}, "10.0.5.0/24"), ["ip daddr 10.0.5.0/24 accept"])
+        self.assertEqual(self.rules({"lan_subnet": "x; reboot"}, "10.0.5.0/24"), ["ip daddr 10.0.5.0/24 accept"])
+        self.assertEqual(self.rules({}, ""), [])
 
 
 class UmHaGatewayTest(unittest.TestCase):
