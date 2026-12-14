@@ -105,6 +105,7 @@ optional; leave a key out and its feature (and its part of `CLAUDE.md`) is left 
 | `status_url` | The status site's address, shown with the pair that has `"status_site": true`. |
 | `exclude_vmids` | Containers the agent never updates or restarts. |
 | `keep_snapshots` | Automatic update snapshots kept per container (default 3). |
+| `lan_subnet` | Your servers' LAN (for example `192.168.1.0/24`). install.sh always lets the agent reach it, even if the container had no route yet; without it only the subnet detected on eth0 is allowed. Run install.sh again after changing it. |
 | `update_time` | When the nightly update starts (`HH:MM`; set by `install.sh`'s fourth argument, which also writes `hl-update.timer`). Put it between backups. |
 | `backup_wait_min` | How long (minutes, default 30) the nightly update waits for a running backup: at the start of the run (any backup on the host), before each container's snapshot and before a reboot the update needs (that container's backup lock). A snapshot that still hits a lock is tried 3 more times, 60 s apart; after that the container gets security updates only, with no rollback snapshot. A reboot whose lock never clears is left for later. |
 | `check_every` | Seconds between the agent's checks of internal services and core servers (default 20, at least 20). |
