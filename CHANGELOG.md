@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.32.2](https://github.com/coolguy1333/homelab-status/compare/v2.32.1...v2.32.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* replace personal email with routing address ([cdfa2f9](https://github.com/coolguy1333/homelab-status/commit/cdfa2f952ba2fde1c40c6da37275e3aca4ab49c4))
+* replace personal email with routing address ([149733b](https://github.com/coolguy1333/homelab-status/commit/149733bbf21003aa7ca4f213e06262319b13be94))
+
 ## [2.32.1](https://github.com/coolguy1333/homelab-status/compare/v2.32.0...v2.32.1) (2026-12-14)
 
 
