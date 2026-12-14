@@ -850,6 +850,9 @@ a.head-status:hover { filter: brightness(.95); }
 
 /* Backups > Plan */
 .plan-card .pill.on { background: var(--up-soft); color: var(--up); }
+.plan-pbs { margin: 6px 0 12px; }
+.plan-pbs input[type=time] { width: auto; display: inline-block; }
+.plan-pbs .table-wrap { margin: 6px 0; }
 .plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px 22px; margin: 10px 0; }
 .plan-f label { display: block; margin: 3px 0; }
 .plan-k { font-weight: 600; margin-bottom: 4px; }
