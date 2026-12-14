@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.32.3](https://github.com/coolguy1333/homelab-status/compare/v2.32.2...v2.32.3) (2026-12-14)
+
+
+### Bug Fixes
+
+* take install.sh's always-allowed LAN from config.json ([490f7c4](https://github.com/coolguy1333/homelab-status/commit/490f7c4bdf914afe60a1f03eea25a1c4dce706c3))
+* take install.sh's always-allowed LAN from config.json ([15f84f2](https://github.com/coolguy1333/homelab-status/commit/15f84f20d1aed0c6f075f1dc260b783844966953))
+
 ## [2.32.2](https://github.com/coolguy1333/homelab-status/compare/v2.32.1...v2.32.2) (2026-12-14)
 
 
