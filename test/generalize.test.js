@@ -10,6 +10,8 @@ const { tmpDir } = require('./fixtures');
 
 const ROOT = path.join(__dirname, '..');
 const PASSWORD = 'admin-password-generalize-tests';
+// A literal private IPv4 address (10/8, 172.16/12, 192.168/16, 100.64/10).
+const PRIVATE_IPV4 = /\b(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}\b/;
 const freePort = () => new Promise(r => { const s = http.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 
 async function startServer(extraEnv = {}) {
@@ -82,7 +84,8 @@ test('AUTH_MODE=password: the admin password signs in with an HttpOnly cookie, c
 
 test('"How to reach your agents": the hand-off plan uses the setting, and the code names no addresses', () => {
   const src = fs.readFileSync(path.join(ROOT, 'public', 'dashboard.js'), 'utf8');
-  for (const addr of ['100.64.0.1', '100.64.0.2', '192.168.1.23', '192.168.1.81']) assert.ok(!src.includes(addr), addr);
+  // No hard-coded private, LAN or Tailscale (100.64/10) addresses: the setting supplies them.
+  assert.doesNotMatch(src, PRIVATE_IPV4);
   const start = src.indexOf('  function rememberPlan(t) {');
   const end = src.indexOf('\n  }\n', start) + 4;
   const HANDOFF = /^#{1,3}\s*Handoff plan for Claude Code\s*$/im;
@@ -111,5 +114,6 @@ test('HAProxy template: rendered from the install arguments, sections left out w
   assert.throws(() => run('--proxmox', '10.0.0.2'), /exactly two/);
   // Nothing of this homelab is left in the template.
   const tmpl = fs.readFileSync(path.join(ROOT, 'deploy', 'webmanager-failover', 'haproxy-connector.cfg.tmpl'), 'utf8');
-  for (const s of ['192.168.1.', 'webmgr', 'GOD', 'HELP', 'CT 21']) assert.ok(!tmpl.includes(s), s);
+  for (const s of ['webmgr', 'GOD', 'HELP', 'CT 21']) assert.ok(!tmpl.includes(s), s);
+  assert.doesNotMatch(tmpl, PRIVATE_IPV4);
 });
