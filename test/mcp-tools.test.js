@@ -271,7 +271,7 @@ test('list_update_runs and get_update_run', async () => {
 test('get_backups', async () => {
   const { run } = setup();
   const b = await run('get_backups', { agent: 'connector1' });
-  assert.deepEqual(keys(b), ['failed_runs', 'jobs', 'last_backups', 'stale_backups', 'unreachable_storage']);
+  assert.deepEqual(keys(b), ['failed_runs', 'jobs', 'last_backups', 'overlaps', 'stale_backups', 'unreachable_storage']);
   assert.equal(b.jobs.length, 1);
   assert.deepEqual(keys(b.jobs[0]), ['enabled', 'guests', 'hosts', 'id', 'last_runs', 'managed', 'mode', 'name', 'next_runs', 'retention',
     'schedule', 'schedule_text', 'source', 'storage', 'time_zone']);

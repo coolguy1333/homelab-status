@@ -243,6 +243,9 @@ const Dash = (() => {
       const ov = (r.schedule && r.schedule.backupOverlap) || [];
       if (ov.length) push('warn', overlapText(hostOf(a), ov), 'updates');
     }
+    // A backup server job (GC, verify, prune) while backups write to the same datastore, in the next 24 hours.
+    const pbsOv = (((st.data && st.data.backups && st.data.backups.timeline) || {}).overlaps || []).filter(o => o.pbs);
+    if (pbsOv.length) push('warn', `${pbsOv[0].text}${pbsOv.length > 1 ? ` (and ${pbsOv.length - 1} more)` : ''}`, 'backups');
     for (const it of serverProblems()) push(it.level, it.text, 'servers');
     for (const c of coreServers()) {
       if (c.status === 'down') push('err', `${c.name} (${c.role || 'server'}) is DOWN — no ping, no ports — since ${ago(c.since).replace(' ago', '')}`, 'overview');
@@ -1475,7 +1478,7 @@ const Dash = (() => {
       : esc(j.guests || '—');
     const lr = (j.lastRuns || []).map(r => `${j.lastRuns.length > 1 || j.source === 'cluster' ? `<b>${esc(r.host)}</b> ` : ''}${r.duration != null ? duration(r.duration / 1000) : r.status === 'running' ? 'running now' : '—'}${r.status && !/^(OK|running)$/i.test(r.status) ? ` <span class="${/^WARN/i.test(r.status) ? 'pct-warn' : 'pct-bad'}">${esc(r.status)}</span>` : ''} <span class="muted">${esc(ago(r.t))}</span>`).join('<br>');
     return `<tr>
-      <td>${j.enabled ? dot('up') : dot('')}<b>${esc(j.name)}</b>${j.managed ? ' <span class="badge auto">Homelab Status</span>' : ''}<div class="muted small">${esc(j.sourceLabel)}${j.hosts && j.hosts.length ? ` · ${esc([...new Set(j.hosts)].join(', '))}` : ''}${j.enabled ? '' : ' · disabled'}</div></td>
+      <td>${j.enabled ? dot('up') : dot('')}<b>${esc(j.name)}</b>${j.managed ? ' <span class="badge auto">Homelab Status</span>' : ''}${j.planSet ? ` <span class="badge auto" title="Was ${esc(j.planSet.orig || '—')} before the backup plan; put back when it is turned off">time set by the backup plan</span>` : ''}<div class="muted small">${esc(j.sourceLabel)}${j.hosts && j.hosts.length ? ` · ${esc([...new Set(j.hosts)].join(', '))}` : ''}${j.enabled ? '' : ' · disabled'}</div></td>
       <td>${j.scheduleText ? esc(j.scheduleText) : j.oldAgent ? '' : '<span class="muted">(not read: see Proxmox\'s next run)</span>'}<div><code>${esc(j.schedule || '—')}</code></div></td>
       <td class="tl-next">${next.length ? next.map((t, i) => `<div${!j.parsed && i ? ' class="muted"' : ''}>${esc(fmtRun(t, tz))}</div>`).join('') : '—'}${tz ? `<div class="muted small">${esc(tz)}</div>` : ''}</td>
       <td class="tl-guests">${guests}</td>
@@ -1693,6 +1696,7 @@ const Dash = (() => {
     const preview = pv && pv.jobs ? `<div class="plan-preview"><b>${bp.enabled ? 'In Proxmox now' : 'Turn on will'}:</b>
       <ul>${pv.jobs.map(j => `<li>${bp.enabled ? 'job' : 'create job'} <code>${esc(j.id)}</code>: ${esc(j.scheduleText || j.schedule)} <span class="muted">(<code>${esc(j.schedule)}</code>)</span> to ${esc(j.storage)}, ${esc(j.mode)}, ${j.all ? `all guests${j.exclude ? ` except ${esc(j.exclude)}` : ''}` : `guests ${esc(j.vmid)}`}</li>`).join('')}
       ${bp.enabled ? '' : (pv.wouldReplace || []).length ? `<li>disable (not delete) your job${pv.wouldReplace.length > 1 ? 's' : ''} ${esc(pv.wouldReplace.join(', '))}; Turn off enables ${pv.wouldReplace.length > 1 ? 'them' : 'it'} again</li>` : '<li>disable none of your jobs (none is fully covered by the plan)</li>'}</ul>
+      ${(pv.templates || []).length ? `<div class="muted small">"All guests" also backs up template${pv.templates.length > 1 ? 's' : ''} ${esc(pv.templates.join(', '))} (Proxmox includes templates; your old "all" job did too). Untick ${pv.templates.length > 1 ? 'them' : 'it'} above to leave ${pv.templates.length > 1 ? 'them' : 'it'} out.</div>` : ''}
       ${(pv.notes || []).map(n => `<div class="muted small">${esc(n)}</div>`).join('')}
       ${bp.saved && pv.rev !== bp.rev ? '<div class="muted small">(preview of the saved plan before your last change: it updates within 5 minutes)</div>' : ''}</div>` : '';
     const drift = Object.entries(status.drift || {}).map(([id, x]) => `<li class="att warn"><span class="att-ico">▲</span><span>Job <code>${esc(id)}</code> was changed in Proxmox: ${Object.entries(x.changed || {}).map(([k, [live, plan]]) => `${esc(k)} is <code>${esc(live ?? '—')}</code> (plan: <code>${esc(plan ?? '—')}</code>)`).join('; ')}. It is left as it is.
@@ -1724,6 +1728,7 @@ const Dash = (() => {
         <div class="plan-f"><div class="plan-k">Before updates</div>
           <label><input type="checkbox" data-pf="pre" ${d.preUpdateBackup !== false ? 'checked' : ''}> Back up a container right before its nightly update (skipped if it was backed up in the last 2 hours)</label>${src('preUpdateBackup')}</div>
       </div>
+      ${planPbsHtml(bp, d, status)}
       ${preview}
       <div class="plan-actions">
         <button class="btn primary" data-plan-act="save" ${planDirty || !bp.saved ? '' : 'disabled'}>${bp.saved ? 'Save changes' : 'Save plan'}</button>
@@ -1731,6 +1736,33 @@ const Dash = (() => {
           : `<button class="btn" data-plan-act="on" ${bp.saved && !planDirty && bp.owner ? '' : 'disabled'} title="${bp.saved ? planDirty ? 'Save your changes first' : '' : 'Save the plan first'}">Turn on</button>`}
         ${pending ? `<span class="muted small">${esc(pending)}</span>` : bp.saved ? `<span class="muted small">Saved ${esc(ago(bp.at))} by ${esc(bp.by || '')}</span>` : ''}
       </div></div>`;
+  }
+
+  // The backup server's GC, verify and prune on the plan's datastore (agent 1.27+): while the plan is on, the agent
+  // keeps them clear of the plan's backups, the hosts' pre-update backups and each other. Each can get a fixed time
+  // here (empty = automatic); the server refuses a time that would run into a backup.
+  const pbsWords = j => (j.kind === 'gc' ? `Garbage collection on ${j.id}` : `${j.kind === 'verify' ? 'Verify' : 'Prune'} job ${j.id}`);
+  function planPbsHtml(bp, d, status) {
+    const pbs = status.pbs;
+    if (!pbs) return '';
+    const mine = d.pbsTimes || {};
+    const rows = (pbs.jobs || []).map(j => {
+      const state = j.drift ? '<span class="pct-warn">changed on the backup server: left as it is</span>'
+        : j.setByPlan ? `<span class="badge auto">set by the plan</span> <span class="muted">was <code>${esc(j.orig || '—')}</code>, put back when the plan is turned off</span>`
+          : j.wouldBe ? `<span class="muted">Turn on moves it to <b>${esc(j.wouldBe)}</b> (${esc(j.why || '')})</span>`
+            : bp.enabled ? '<span class="muted">already clear: unchanged</span>' : '<span class="muted">already clear: Turn on leaves it</span>';
+      return `<tr><td>${esc(pbsWords(j))}</td><td><code>${esc(j.schedule || '—')}</code>${j.time && j.time !== j.schedule ? ` <span class="muted">→ ${esc(j.time)}</span>` : ''}</td>
+        <td>${j.len ? `about ${esc(j.len)} min` : "—"}</td><td>${state}</td>
+        <td><input type="time" step="900" data-pf="pbstime" data-key="${esc(j.key)}" value="${esc(mine[j.key] || '')}" title="Empty: the agent picks a free time" ${j.drift ? 'disabled' : ''}></td></tr>`;
+    }).join('');
+    const busy = (pbs.busy || []);
+    const backups = busy.filter(b => /^the backups/.test(b.what));
+    const pre = busy.filter(b => !/^the backups/.test(b.what));
+    return `<div class="plan-f plan-pbs"><div class="plan-k">Backup server jobs${pbs.store ? ` on ${esc(pbs.store)}` : ''}</div>
+      <p class="muted small">While the plan is on, the agent times these so none runs during a plan backup, a host's pre-update backups or another of them. Lengths are the longest of each job's last 14 runs plus a margin${pbs.backupLen ? `; a backup run is given ${pbs.backupLen} min` : ''}${pre.length ? `, ${esc(pre.map(b => `${b.what} ${b.len} min`).join(', '))}` : ''}. A job only moves when its time clashes. Jobs on other datastores are never changed, and nothing is deleted.</p>
+      ${rows ? `<div class="table-wrap"><table class="ctable"><thead><tr><th>Job</th><th>Schedule</th><th>Keeps free</th><th>Now</th><th>Your time</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+      ${backups.length ? `<div class="muted small">Plan backups: ${esc(backups.map(b => b.what.replace('the backups at ', '')).join(', '))}.</div>` : ''}
+      ${(pbs.notes || []).map(n => `<div class="muted small">${esc(n)}</div>`).join('')}</div>`;
   }
 
   // ------------------------------------------------------------ Uptime: internal services
@@ -2361,7 +2393,11 @@ const Dash = (() => {
     else if (k === 'keepoff') d.retention = t.checked ? null : (d.retention || { keepLast: 12, keepDaily: 14, keepWeekly: 8, keepMonthly: 6 });
     else if (k === 'keep') { d.retention ||= {}; if (t.value === '') delete d.retention[t.dataset.k]; else d.retention[t.dataset.k] = Number(t.value); }
     else if (k === 'pre') d.preUpdateBackup = t.checked;
-    else return false;
+    else if (k === 'pbstime') {
+      d.pbsTimes = { ...(d.pbsTimes || {}) };
+      if (t.value) d.pbsTimes[t.dataset.key] = t.value.slice(0, 5); else delete d.pbsTimes[t.dataset.key];
+      if (!Object.keys(d.pbsTimes).length) delete d.pbsTimes;
+    } else return false;
     planDirty = true;
     return true;
   }
