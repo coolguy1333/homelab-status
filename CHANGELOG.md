@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.32.0](https://github.com/coolguy1333/homelab-status/compare/v2.31.0...v2.32.0) (2026-12-14)
+
+
+### Features
+
+* **agent:** keep the backup server's jobs clear of the backup plan (agent 1.27.0) ([7853a50](https://github.com/coolguy1333/homelab-status/commit/7853a500d60d3005911b8b476f4047a10726880e))
+* keep backup server jobs clear of the backup plan (agent 1.27.0) ([4974a6f](https://github.com/coolguy1333/homelab-status/commit/4974a6f8a9c1fc06b8ea6e148efb0c4e46203535))
+* show and set backup server job times, count them in overlap checks ([d9b259a](https://github.com/coolguy1333/homelab-status/commit/d9b259a2a98c1b82686ac28a46cf81dbd428d459))
+
 ## [2.31.0](https://github.com/coolguy1333/homelab-status/compare/v2.30.1...v2.31.0) (2026-12-13)
 
 
