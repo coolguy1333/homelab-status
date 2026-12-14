@@ -124,7 +124,10 @@ Off by default. If you turn it on (Backups > Plan), the agent with `pbs_updates`
 jobs (`pvesh create /cluster/backup`, comment "managed by homelab-status") and disables the jobs of yours they
 replace; Turn off puts yours back. Its runs skip each host's `update_time`. Without a backup-server agent, the
 card says nobody would create the jobs. The pre-update backup (each agent, before a container's snapshot) uses
-the plan's storage and mode; it needs nothing in `config.json`.
+the plan's storage and mode; it needs nothing in `config.json`. From agent 1.27.0 the same agent also moves
+the backup server's GC, verify and prune on the plan's datastore out of the way of the backups (with
+`proxmox-backup-manager` over its root SSH; it reads lengths and times with the `pbs` API token, which needs
+the Audit role) and puts their old times back when the plan is turned off.
 
 ## With or without HA
 
