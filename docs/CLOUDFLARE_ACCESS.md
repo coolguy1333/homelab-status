@@ -54,7 +54,7 @@ If agents reach the app on its LAN address (not through Cloudflare), they don't 
 ## 3. Configure the app
 
 ```bash
-CF_ACCESS_TEAM_DOMAIN=yourteam.cloudflareaccess.com
+CF_ACCESS_TEAM_DOMAIN=your-team.cloudflareaccess.com
 CF_ACCESS_AUD=4714c1358e65fe4b408ad6d432a5f878f08194bdb4752441fd56faefa9b2b6f2
 PUBLIC_URL=https://upt.example.com
 # Needed to control anything (send agents work, approve, container/server actions, settings).
@@ -62,7 +62,7 @@ PUBLIC_URL=https://upt.example.com
 ADMIN_EMAILS=you@gmail.com
 ```
 
-Restart. The startup log says `Sign-in: Cloudflare Access (https://yourteam.cloudflareaccess.com)`. Several AUD
+Restart. The startup log says `Sign-in: Cloudflare Access (https://your-team.cloudflareaccess.com)`. Several AUD
 tags can be listed comma-separated (e.g. one Access application per hostname). If it also warns
 `Nobody can send agents work until ADMIN_EMAILS is set`, set `ADMIN_EMAILS`.
 

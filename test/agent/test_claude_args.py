@@ -16,7 +16,7 @@ def load(cfg_extra=None):
     spec = importlib.util.spec_from_file_location("hl_agent_args_test", SRC)
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
-    hl.CFG = {"name": "connector1", **(cfg_extra or {})}
+    hl.CFG = {"name": "agent1", **(cfg_extra or {})}
     hl.record_usage = lambda u: None
     calls = []
 

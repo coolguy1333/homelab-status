@@ -5,8 +5,8 @@ const assert = require('node:assert');
 const { attention, overlapText } = require('../lib/overview');
 
 const agent = (schedule) => ({
-  name: 'connector1', configured: true, online: true, receivedAt: Date.now(),
-  report: { host: { node: 'GOD', storage: [] }, containers: [], schedule },
+  name: 'agent1', configured: true, online: true, receivedAt: Date.now(),
+  report: { host: { node: 'pve1', storage: [] }, containers: [], schedule },
 });
 const run = agents => attention({ agents, services: [], core: [], servers: null, monitors: [] });
 
@@ -17,9 +17,9 @@ test('an overlap shows as a warning naming both times', () => {
   assert.ok(it, JSON.stringify(items));
   assert.strictEqual(it.level, 'warn');
   assert.strictEqual(it.area, 'updates');
-  assert.match(it.text, /GOD at 04:00/);
+  assert.match(it.text, /pve1 at 04:00/);
   assert.match(it.text, /\*\/2:00, starts 04:00/);
-  assert.strictEqual(it.text, overlapText('GOD', ov));
+  assert.strictEqual(it.text, overlapText('pve1', ov));
 });
 
 test('no overlap, or an older agent without the field: nothing new', () => {

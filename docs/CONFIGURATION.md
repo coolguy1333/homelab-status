@@ -19,7 +19,7 @@ Set them in your shell, in Docker/Compose, in `/etc/uptime-monitor.env` (systemd
 |---|---|---|
 | `PORT` | `3000` | Port to listen on. |
 | `HOST` | `0.0.0.0` | Address to bind to. `127.0.0.1` = only reachable from the same machine (e.g. via a reverse proxy). |
-| `CF_ACCESS_TEAM_DOMAIN` | | Your Cloudflare Zero Trust team domain, e.g. `yourteam.cloudflareaccess.com`. Sign-in is Cloudflare Access: see [CLOUDFLARE_ACCESS.md](CLOUDFLARE_ACCESS.md). |
+| `CF_ACCESS_TEAM_DOMAIN` | | Your Cloudflare Zero Trust team domain, e.g. `your-team.cloudflareaccess.com`. Sign-in is Cloudflare Access: see [CLOUDFLARE_ACCESS.md](CLOUDFLARE_ACCESS.md). |
 | `CF_ACCESS_AUD` | | The Access application's *Application Audience (AUD) Tag* (several, comma-separated). Without both variables nobody is signed in. |
 | `ADMIN_EMAILS` | | **Needed to control anything.** Comma-separated emails (`@example.com` = a whole domain). Only these Access users can send agents work, approve updates, run container and server actions, and change settings (see [Viewing and controlling](#viewing-and-controlling)). When set, it is also a second check on top of the Access policy: other emails are not signed in at all. Empty = whoever Access lets in can view, and nobody can control. |
 | `AUTH_MODE` | `access` | `access`: sign-in is Cloudflare Access (above). `password`: for setups without Cloudflare Access, the dashboard shows a sign-in form for `ADMIN_PASSWORD`; that session (an HttpOnly cookie, 30 days) can view and control. See [BRING_YOUR_OWN.md](BRING_YOUR_OWN.md#sign-in-without-cloudflare-access). |
@@ -37,12 +37,12 @@ Set them in your shell, in Docker/Compose, in `/etc/uptime-monitor.env` (systemd
 | `ALLOW_EMBED` | `false` | Allow embedding the dashboard in an iframe (removes `X-Frame-Options: DENY`). |
 | `PEERS` | | Comma-separated base URLs of other Uptime Monitor instances to federate with. See [Peer servers](#peer-servers-multi-server--federation). |
 | `PEER_TOKEN` | | Shared secret sent as `Authorization: Bearer <PEER_TOKEN>` between peers. Recommended whenever `PEERS` is set; use the same value on every server in the group. |
-| `WEBMANAGER_STATUS_URLS` | | Comma-separated base URLs of your WebManager servers (e.g. `https://webmanager.example.com,https://webmanager2.example.com`). With `WEBMANAGER_STATUS_TOKEN`, shows the read-only [WebManager page](#webmanager-status-feed). |
+| `WEBMANAGER_STATUS_URLS` | | Comma-separated base URLs of your WebManager servers (e.g. `https://webmanager.example.com,https://wm-replica.example.com`). With `WEBMANAGER_STATUS_TOKEN`, shows the read-only [WebManager page](#webmanager-status-feed). |
 | `WEBMANAGER_STATUS_TOKEN` | | The `WEBMANAGER_STATUS_TOKEN` set on those WebManager servers (secret). Only ever sent to them; never saved, logged or shown. |
 | `WEBMANAGER_POLL_MS` | `20000` | How often each WebManager server is asked, in ms (at least 10000). |
 | `GITHUB_CI_TOKEN` | | Fine-grained GitHub token (read-only) for the [Local CI page](#local-ci-github-actions) (secret). Only ever sent to the GitHub API; never saved, logged or shown. Unset = the page says "not set up". |
 | `GITHUB_CI_POLL_MS` | `60000` | How often GitHub is asked, in ms (at least 30000). |
-| `GITHUB_CI_RUNNER_CT` | `gh-runner` | The container the runners live in, as the agents report it: its name or ID, optionally `HOST/` first (e.g. `HELP/220`). Its CPU, memory and disk are shown on the Local CI page. |
+| `GITHUB_CI_RUNNER_CT` | `gh-runner` | The container the runners live in, as the agents report it: its name or ID, optionally `HOST/` first (e.g. `pve2/220`). Its CPU, memory and disk are shown on the Local CI page. |
 | `GITHUB_CI_TIMEZONE` | `TZ`, else `UTC` | IANA time zone (e.g. `America/Chicago`) for the Local CI page's days and 14-day window, so "today" matches your clock. An unknown name falls back to UTC. |
 | `GITHUB_CI_ADMIN_TOKEN` | | Fine-grained GitHub token with **Administration: Read and write** on all repositories, for the [CI scheduler](#ci-scheduler-one-queue-oldest-first) (secret). Used only to register one-shot runners and delete them; never saved, logged or shown. Unset = no scheduler (each repository's runner takes its own jobs). |
 | `CI_BROKER_TOKEN` | | Shared secret between this server and `gh-runner-broker` on the runner machine (secret). Both this and `GITHUB_CI_ADMIN_TOKEN` must be set for the scheduler. |
@@ -251,11 +251,11 @@ Access policy does **not** (the connector doesn't go through Access): revoke it 
 ## WebManager status feed
 
 A read-only view of WebManager's status feed (`GET /status/v1`; see WebManager's README, "Status feed for monitors").
-Set both on **both** status containers (CT 214 and CT 215 here), in the env file the app reads. um-ha copies the data
+Set both on **both** status containers (CT 114 and CT 115 here), in the env file the app reads. um-ha copies the data
 folder to the replica, but **not** the env file:
 
 ```bash
-WEBMANAGER_STATUS_URLS=https://webmanager.example.com,https://webmanager2.example.com
+WEBMANAGER_STATUS_URLS=https://webmanager.example.com,https://wm-replica.example.com
 WEBMANAGER_STATUS_TOKEN=<the WEBMANAGER_STATUS_TOKEN from /etc/webmanager/webmanager.env>
 ```
 
@@ -297,7 +297,7 @@ or the monitor sync).
 Create a **fine-grained personal access token** (GitHub → Settings → Developer settings → Fine-grained tokens):
 resource owner your account, **All repositories**, and these repository permissions, all **Read-only**:
 **Actions**, **Administration** (needed to list runners) and **Metadata** (added automatically). Then set it on
-**both** status containers (CT 214 and CT 215 here) in `/etc/uptime-monitor.env`, which must stay identical on both,
+**both** status containers (CT 114 and CT 115 here) in `/etc/uptime-monitor.env`, which must stay identical on both,
 and restart the app (um-ha restarts it on the primary):
 
 ```bash
@@ -342,7 +342,7 @@ with the runners scheduled for it.
 - Inside one repository GitHub decides which of its queued jobs a new runner takes (normally the oldest), so the
   order between repositories is exact and inside one repository it is GitHub's.
 - The runner machine never holds a GitHub token. Its broker (`deploy/ci-broker/gh-runner-broker`, a systemd service
-  on CT 220) long-polls `POST /api/agent/ci/claim` with `CI_BROKER_TOKEN`, gets single-use just-in-time runner configs,
+  on CT 120) long-polls `POST /api/agent/ci/claim` with `CI_BROKER_TOKEN`, gets single-use just-in-time runner configs,
   runs each in a fresh folder (`RUNNER_SLOT` 100-199) and reports back. While it can reach this server it parks the
   always-on runners whenever they're idle; if it can't for 5 minutes it starts them all again, so CI never stops.
   A one-shot runner that got no job is stopped after 10 minutes and its registration deleted.
@@ -350,7 +350,7 @@ with the runners scheduled for it.
 Set up: create the admin token (resource owner your account, All repositories, **Administration: Read and write**),
 pick a random `CI_BROKER_TOKEN` (`openssl rand -hex 32`), put both in `/etc/uptime-monitor.env` on both status
 containers, then on the runner machine as root: `cd deploy/ci-broker && echo "$CI_BROKER_TOKEN" | bash install.sh
-https://upt.webmgr.dev`. `/api/agent/` is already outside Cloudflare Access (the agents use it). Dependabot jobs use
+https://status.example.com`. `/api/agent/` is already outside Cloudflare Access (the agents use it). Dependabot jobs use
 the scheduler too once a repository has **Settings → Advanced Security → Dependabot on self-hosted runners** turned on
 (the one-shot runners carry the `dependabot` label).
 

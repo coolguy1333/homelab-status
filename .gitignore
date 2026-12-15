@@ -4,3 +4,9 @@ node_modules/
 *.log
 __pycache__/
 *.pyc
+
+# Agent notes live in Claude Code memory, not in the repo
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+.claude/settings.local.json

@@ -1,23 +1,23 @@
 # Homelab Status on its own containers, with failover (um-ha)
 
-The status site (`upt.webmgr.dev`) used to be WebManager app 51. It now runs on two dedicated Debian 13
+The status site (`status.example.com`) used to be WebManager app 51. It now runs on two dedicated Debian 13
 containers. One serves the site while the other keeps a live copy, ready to take over.
 
 | | Host | CT | IP | Role |
 | --- | --- | --- | --- | --- |
-| **UptimeMonitor** | GOD | 214 | 192.168.1.30 | preferred primary |
-| **UptimeMonitor2** | HELP | 215 | 192.168.1.31 | replica |
+| **status1** | pve1 | 214 | 192.168.1.30 | preferred primary |
+| **status2** | pve2 | 215 | 192.168.1.31 | replica |
 
 ```text
-Cloudflare ──tunnel──▶ cloudflared (connector1 / connector2)
-                          │  upt.webmgr.dev → http://localhost:8082
+Cloudflare ──tunnel──▶ cloudflared (agent1 / agent2)
+                          │  status.example.com → http://localhost:8082
                           ▼
                    HAProxy 127.0.0.1:8082 (backend "uptime")
                    ├─ um1 / um2: whichever has :8099/active = 200 (balance first)
                    └─ fallback: any app whose :3000/api/health answers
                           │
           ┌───────────────┴───────────────┐
-   CT 214 UptimeMonitor            CT 215 UptimeMonitor2
+   CT 114 status1            CT 115 status2
    app :3000 (running)  ──data──▶  app stopped, copy of the data
    um-ha :8099          every 5 s  um-ha :8099
 ```
@@ -62,12 +62,12 @@ anything for the other server to that server's `/control` with the shared token.
 - **Rejoin:** a server that comes back and finds the peer primary with a newer epoch doesn't start its
   app. It saves a copy of its own data to `/var/lib/um-ha/backups/` (the last 5 are kept) and becomes
   the replica.
-- **Failback:** UptimeMonitor (GOD, `PREFERRED=1`) takes the primary role back once it has been a
+- **Failback:** status1 (pve1, `PREFERRED=1`) takes the primary role back once it has been a
   healthy, synced replica for `FAILBACK_AFTER` = 120 s. It sends `POST /handover`, and the peer stops
-  its app (which saves everything) and answers with its final data. GOD loads that data, starts its app,
+  its app (which saves everything) and answers with its final data. pve1 loads that data, starts its app,
   and promotes itself; the peer sees the newer epoch and becomes the replica. The site is down for a few
   seconds. If the handover doesn't finish within `HANDOVER_TIMEOUT` = 60 s, the peer starts serving
-  again, and GOD waits 30 minutes before trying again.
+  again, and pve1 waits 30 minutes before trying again.
 - `GET :8099/role` returns JSON (role, epoch, app health, last sync), and `GET :8099/active` returns 200
   only on the healthy primary. `syncedAt` there is when *this* server last copied the primary's data, so it is
   always `null` on the primary; the replica's time is on the Servers page and in the MCP `get_ha_status` tool.
@@ -77,8 +77,8 @@ anything for the other server to that server's `/control` with the shared token.
 As root in each container, from a checkout of this repo, with the same token on both:
 
 ```bash
-UM_HA_TOKEN=<shared secret> UM_HA_LABEL="GOD · CT 214" bash deploy/uptime-ha/install.sh 192.168.1.30 192.168.1.31 preferred --primary   # CT 214
-UM_HA_TOKEN=<shared secret> UM_HA_LABEL="HELP · CT 215" bash deploy/uptime-ha/install.sh 192.168.1.31 192.168.1.30                     # CT 215
+UM_HA_TOKEN=<shared secret> UM_HA_LABEL="pve1 · CT 114" bash deploy/uptime-ha/install.sh 192.168.1.30 192.168.1.31 preferred --primary   # CT 114
+UM_HA_TOKEN=<shared secret> UM_HA_LABEL="pve2 · CT 115" bash deploy/uptime-ha/install.sh 192.168.1.31 192.168.1.30                     # CT 115
 ```
 
 `--primary` only matters on the very first install. Re-running the installer keeps the data, the
@@ -95,10 +95,10 @@ um-update                                   # check and install if automatic ins
 cat /var/lib/um-ha/update.json              # last check / install result
 ```
 
-**Manual switchover** (for example before maintenance on GOD): on CT 214, run
-`systemctl stop um-ha uptime-monitor`. CT 215 promotes itself after 60 s. Then `systemctl start um-ha`
-on CT 214: it rejoins as the replica and takes the primary role back 2 minutes later. For maintenance
-on HELP, nothing is needed while CT 215 is the replica.
+**Manual switchover** (for example before maintenance on pve1): on CT 114, run
+`systemctl stop um-ha uptime-monitor`. CT 115 promotes itself after 60 s. Then `systemctl start um-ha`
+on CT 114: it rejoins as the replica and takes the primary role back 2 minutes later. For maintenance
+on pve2, nothing is needed while CT 115 is the replica.
 
 **Changing settings:** edit `/etc/uptime-monitor.env` on **both** containers, then run
 `systemctl try-restart uptime-monitor` (this only restarts the app where it is running).
@@ -107,6 +107,6 @@ on HELP, nothing is needed while CT 215 is the replica.
 
 - Both IPs come from DHCP. Pin them in UniFi (fixed IP for each MAC), because HAProxy and um-ha
   use these addresses.
-- During a failover test, the connector agents' autofix restarts stopped onboot containers. Add 214/215
+- During a failover test, the connector agents' autofix restarts stopped onboot containers. Add 114/115
   to `exclude_vmids` in `/home/agent/agent/config.json` first, then remove them afterwards.
 - The epoch is wall-clock time, so the two hosts need NTP (Proxmox has it by default).

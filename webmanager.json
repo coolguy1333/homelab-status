@@ -11,7 +11,7 @@
     },
     {
       "name": "AGENT_TOKENS",
-      "description": "Infrastructure agents allowed to report here, as name:token pairs separated by commas (e.g. connector1:abc...,connector2:def...). Tokens are in /home/agent/agent/config.json on each connector.",
+      "description": "Infrastructure agents allowed to report here, as name:token pairs separated by commas (e.g. agent1:abc...,agent2:def...). Tokens are in /home/agent/agent/config.json on each connector.",
       "secret": true,
       "required": true
     },

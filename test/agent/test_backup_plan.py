@@ -36,7 +36,7 @@ class BackupPlanChecks(unittest.TestCase):
         self.s = {"cooldown": {}}
 
     def check(self, data, rc=0):
-        self.hl.backup_plan_checks(self.s, "GOD", runner(data, rc))
+        self.hl.backup_plan_checks(self.s, "pve1", runner(data, rc))
         ev, self.hl.events[:] = list(self.hl.events), []
         return ev
 
@@ -49,18 +49,18 @@ class BackupPlanChecks(unittest.TestCase):
     def test_failure_alerts_once_per_result_then_recovers(self):
         bad = {"restore-test": {"ok": False, "at": self.now - 60, "max_age_h": 192, "msg": "would not start"}}
         ev = self.check(bad)
-        self.assertEqual(ev, [("error", "GOD: restore test failed: would not start")])
+        self.assertEqual(ev, [("error", "pve1: restore test failed: would not start")])
         self.assertEqual(self.check(bad), [])  # same result: no repeat
         bad["restore-test"]["at"] = self.now - 30  # a new failed run alerts again
         self.assertEqual(len(self.check(bad)), 1)
         good = {"restore-test": {"ok": True, "at": self.now, "max_age_h": 192, "msg": "ct/200 booted"}}
-        self.assertEqual(self.check(good), [("info", "GOD: restore test is OK again: ct/200 booted")])
+        self.assertEqual(self.check(good), [("info", "pve1: restore test is OK again: ct/200 booted")])
         self.assertEqual(self.check(good), [])
 
     def test_stale_warns_once_a_day(self):
         old = {"config-backup": {"ok": True, "at": self.now - 30 * H, "max_age_h": 26, "msg": "x"}}
         ev = self.check(old)
-        self.assertEqual(ev, [("warn", "GOD: config backup last ran 30 h ago (expected at least every 26 h)")])
+        self.assertEqual(ev, [("warn", "pve1: config backup last ran 30 h ago (expected at least every 26 h)")])
         self.assertEqual(self.check(old), [])
         self.hl.clock[0] += 25 * H
         self.assertEqual(len(self.check(old)), 1)

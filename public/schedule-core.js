@@ -133,7 +133,7 @@
     return [...s(hosts), ...s(guests), ...s(other)];
   }
 
-  // ------------------------------------------------------------ filters in the URL (#schedule?kind=backup,update&host=GOD&q=apt&hk=1&freq=1&range=7d&group=host&tz=utc)
+  // ------------------------------------------------------------ filters in the URL (#schedule?kind=backup,update&host=pve1&q=apt&hk=1&freq=1&range=7d&group=host&tz=utc)
   const RANGES = ['6h', '24h', '7d'];
   function parseParams(hash) {
     const q = String(hash || '').split('?')[1] || '';

@@ -15,7 +15,7 @@ def load():
     spec = importlib.util.spec_from_file_location("hl_agent_merge_test", SRC)
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
-    hl.CFG = {"name": "connector1", "host": "192.168.1.23", "site_urls": [], "token": "t", "quick_answers": True}
+    hl.CFG = {"name": "agent1", "host": "192.168.1.23", "site_urls": [], "token": "t", "quick_answers": True}
     hl.log = lambda *a, **k: None
     hl.sync_now = lambda: None
     hl.cmd_report = lambda *a, **k: None
@@ -32,13 +32,13 @@ class MergeTest(unittest.TestCase):
     def test_prompt_has_question_and_every_part(self):
         hl, _ = load()
         p = hl.merge_prompt("/ai what needs updating?", [
-            {"host": "GOD", "output": "## Updates\n- 3 containers"},
-            {"host": "HELP", "output": "boom", "failed": True},
+            {"host": "pve1", "output": "## Updates\n- 3 containers"},
+            {"host": "pve2", "output": "boom", "failed": True},
         ])
         self.assertIn("\nwhat needs updating?\n", p)
         self.assertNotIn("/ai", p)
-        self.assertIn("### GOD\n\n## Updates\n- 3 containers", p)
-        self.assertIn("### HELP — this agent FAILED\n\nboom", p)
+        self.assertIn("### pve1\n\n## Updates\n- 3 containers", p)
+        self.assertIn("### pve2 — this agent FAILED\n\nboom", p)
         self.assertIn("## Handoff plan for Claude Code", p)
 
     def test_merge_task_skips_scripts_and_runs_claude_without_tools(self):
@@ -52,7 +52,7 @@ class MergeTest(unittest.TestCase):
         hl.claude = fake_claude
         hl.quick_answer = lambda text: self.fail("a merge task must not go to the scripts")
         st["tasks"]["m1"] = {"id": "m1", "text": "list containers", "status": "running",
-                             "merge": [{"host": "GOD", "output": "a"}, {"host": "HELP", "output": "b"}]}
+                             "merge": [{"host": "pve1", "output": "a"}, {"host": "pve2", "output": "b"}]}
         hl.cmd_task("m1")
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][1].get("tools"), "")
@@ -65,7 +65,7 @@ class MergeTest(unittest.TestCase):
     def test_failed_merge_is_reported_failed(self):
         hl, st = load()
         hl.claude = lambda prompt, **kw: (1, "Claude stopped: error")
-        st["tasks"]["m2"] = {"id": "m2", "text": "x", "status": "running", "merge": [{"host": "GOD", "output": "a"}]}
+        st["tasks"]["m2"] = {"id": "m2", "text": "x", "status": "running", "merge": [{"host": "pve1", "output": "a"}]}
         hl.cmd_task("m2")
         self.assertEqual(st["tasks"]["m2"]["status"], "failed")
 
@@ -75,8 +75,8 @@ class MergeTest(unittest.TestCase):
         spawned = []
         hl.spawn = lambda *a: spawned.append(a)
         hl.event = lambda *a, **k: None
-        hl.handle_replies([{"tasks": [{"id": "m3", "text": "q", "merge": [{"host": "GOD", "output": "a"}]}]}])
-        self.assertEqual(st["tasks"]["m3"]["merge"], [{"host": "GOD", "output": "a"}])
+        hl.handle_replies([{"tasks": [{"id": "m3", "text": "q", "merge": [{"host": "pve1", "output": "a"}]}]}])
+        self.assertEqual(st["tasks"]["m3"]["merge"], [{"host": "pve1", "output": "a"}])
         self.assertNotIn("chat", st["tasks"]["m3"])
         self.assertEqual(spawned, [("task", "m3")])
 

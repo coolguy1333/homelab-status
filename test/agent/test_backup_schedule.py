@@ -107,11 +107,11 @@ class Makers(unittest.TestCase):
 0 3 * * 6 root vzdump 101 102 --mode snapshot --storage local --quiet 1
 == cron
 /etc/cron.d/extra:30 2 * * * root proxmox-backup-client backup etc.pxar:/etc --repository x
-crontab:15 */4 * * * /usr/bin/vzdump 105 --storage HOLY
+crontab:15 */4 * * * /usr/bin/vzdump 105 --storage pbs1
 == timers
 T\thost-config-backup.timer\t*-*-* 01:15:00 America/Chicago\t1796973636\t@1796887415\t@1796887419\tsuccess\thost-config-backup.service\t/usr/local/sbin/host-config-backup
 == jobstate
-vzdump-backup-a3e86d23-5112\t{"msg":"OK","state":"stopped","upid":"UPID:GOD:00131256:014E751E:6B1A9446:vzdump::root@pam:"}
+vzdump-backup-a3e86d23-5112\t{"msg":"OK","state":"stopped","upid":"UPID:pve1:00131256:014E751E:6B1A9446:vzdump::root@pam:"}
 == end
 """
 
@@ -122,17 +122,17 @@ vzdump-backup-a3e86d23-5112\t{"msg":"OK","state":"stopped","upid":"UPID:GOD:0013
     def test_upid_start_on_both_kinds_of_server(self):
         # Proxmox VE: start time is field 4. The backup server has its task number there and the start in field 5
         # (read as field 4 it showed prune/verify jobs as last run in 1970, taking 57 years).
-        self.assertEqual(self.hl.upid_start("UPID:GOD:00131256:014E751E:6B1A9446:vzdump::root@pam:"), 0x6B1A9446 * 1000)
-        self.assertEqual(self.hl.upid_start("UPID:GOD:00131256:014E751E:6B1A9446:vzdump:212:root@pam:"), 0x6B1A9446 * 1000)
-        self.assertEqual(self.hl.upid_start("UPID:holy:000003D6:00000452:000001B2:6B1C7E08:prunejob:WD\\x2d8tb:root@pam:"),
+        self.assertEqual(self.hl.upid_start("UPID:pve1:00131256:014E751E:6B1A9446:vzdump::root@pam:"), 0x6B1A9446 * 1000)
+        self.assertEqual(self.hl.upid_start("UPID:pve1:00131256:014E751E:6B1A9446:vzdump:212:root@pam:"), 0x6B1A9446 * 1000)
+        self.assertEqual(self.hl.upid_start("UPID:pbs1:000003D6:00000452:000001B2:6B1C7E08:prunejob:store1:root@pam:"),
                          0x6B1C7E08 * 1000)
-        self.assertEqual(self.hl.upid_start("UPID:holy:000003D6:00000452:000001C0:6B1C8C20:verificationjob:v\\x2dbda203d3\\x2d391e:root@pam:"),
+        self.assertEqual(self.hl.upid_start("UPID:pbs1:000003D6:00000452:000001C0:6B1C8C20:verificationjob:v\\x2dbda203d3\\x2d391e:root@pam:"),
                          0x6B1C8C20 * 1000)
         self.assertIsNone(self.hl.upid_start("nonsense"))
 
     def test_parse_and_list(self):
         mk = self.hl.parse_makers(self.PROBE)
-        self.assertEqual(mk["jobstate"], {"backup-a3e86d23-5112": "UPID:GOD:00131256:014E751E:6B1A9446:vzdump::root@pam:"})
+        self.assertEqual(mk["jobstate"], {"backup-a3e86d23-5112": "UPID:pve1:00131256:014E751E:6B1A9446:vzdump::root@pam:"})
         self.assertEqual(self.hl.upid_start(mk["jobstate"]["backup-a3e86d23-5112"]), 0x6B1A9446 * 1000)
         out = self.hl.other_backup_makers(mk, CHI, {101: "dns", 105: "web"}, now=self.now)
         by = {o["source"]: o for o in out if o["source"] != "cron"}

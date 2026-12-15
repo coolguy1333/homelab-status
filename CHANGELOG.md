@@ -242,7 +242,7 @@
 
 The backup server's card on the Updates page works like the Proxmox hosts' cards (agent 1.17.0).
 
-- **Same layout and buttons as GOD and HELP:** the nightly time and packages waiting with "check now", a
+- **Same layout and buttons as pve1 and pve2:** the nightly time and packages waiting with "check now", a
   **Nightly run installs** switch, the last run, **⟳ Update the backup server now** and **⛨ Security updates only (n)**,
   the action log, and **Run history**.
 - **Nightly run installs:** **Ask me first** (the default, same as before: updates wait for approval) or
@@ -268,7 +268,7 @@ The backup server's card on the Updates page works like the Proxmox hosts' cards
 
 Datacenter chats show nothing but a progress line until the one combined answer is there.
 
-- **While waiting** ("GOD answered · waiting for HELP") **and while combining** ("Combining the answers…"), the
+- **While waiting** ("pve1 answered · waiting for pve2") **and while combining** ("Combining the answers…"), the
   dashboard no longer offers each host's answer under "Each host's answer". It appears only folded under the finished
   combined answer. The token/cost line also waits for that answer.
 - Unchanged fallbacks: if a host is offline, or no agent can combine, or combining fails, the answers that arrived are
@@ -300,7 +300,7 @@ Datacenter chats get ONE answer (agent 1.16.0).
   the hosts said (about $0.04 a merge at API prices). Problems, changes, snapshots and handoff plans are kept; a host
   that failed gets one line. Nothing is merged when only one host had something to say (the other said "not mine").
 - **Dashboard:** shows that one reply, with each host's own answer folded away under "Each host's answer". While a
-  host is still working it shows one "GOD answered · waiting for HELP" line instead of half an answer, then
+  host is still working it shows one "pve1 answered · waiting for pve2" line instead of half an answer, then
   "Combining the answers…". The chat list preview no longer shows one host's part as the answer. If no agent can
   merge (offline or older than 1.16) or the merge fails, it falls back to the per-host answers as before.
 - **Composer hint:** says "every message is answered by Claude" when the agents have `"quick_answers": false`
@@ -404,7 +404,7 @@ Scripts do the monitoring, one answer per Datacenter question, and HA pairs are 
   Host column, and the script note shows once.
 - **One host updates at a time.** Update runs, single container updates and approved host reboots take a
   datacenter-wide lease from the dashboard (`POST /api/agent/lease`) first. The other agent waits (nightly: up to
-  3 h, `lease_wait_min`), so the two halves of an HA pair (WebManager 212/213, status site 214/215, the tunnel
+  3 h, `lease_wait_min`), so the two halves of an HA pair (WebManager 112/113, status site 114/115, the tunnel
   connectors) are never updated or rebooted at the same time. A host reboot keeps the lease for 25 min so the
   other host waits until it is back. A connector that reboots itself after updates keeps it 6 more minutes.
 - **HA partner check.** A container with `/etc/um-ha.conf` or `/etc/wm-ha.conf` is updated only while its partner
@@ -422,7 +422,7 @@ Approved reboots wait for running backups (agent 1.14.1).
   restore runs on the host (checked every 30 s, at most 1 h, then it reboots anyway as before). A scheduled backup
   doesn't show up as a process named `vzdump`, because Proxmox renames its workers to `task UPID:…:vzdump:…`, so
   the agent checks for both names.
-- **Backup server reboot:** same for HOLY. It waits while PBS has a running `backup` (a host writing to it) or
+- **Backup server reboot:** same for pbs1. It waits while PBS has a running `backup` (a host writing to it) or
   `reader` (restore) task. Verify and garbage collection don't hold it up.
 - A reboot that couldn't be scheduled now shows as an error event instead of nothing.
 - Check: `journalctl -u hl-host-reboot` on the host (`hl-pbs-reboot` on the backup server) shows whether it waited.
@@ -476,10 +476,10 @@ Everything on the Uptime page is checked every 20 seconds, and the backup server
 - **Checks every 20 s:** public monitors (new and auto-added ones default to 20 s; existing monitors were switched),
   internal services and core servers (agent `check_every` default 20, was 60). A service is marked down after 2
   failed checks, which now takes about 40 s instead of 2 min.
-- **Backup server updates:** connector1 (`"pbs_updates": true` in its config) checks HOLY's packages nightly and on
-  demand. Updates and reboots wait for approval, exactly like GOD and HELP. The Updates page has a HOLY card
+- **Backup server updates:** agent1 (`"pbs_updates": true` in its config) checks pbs1's packages nightly and on
+  demand. Updates and reboots wait for approval, exactly like pve1 and pve2. The Updates page has a pbs1 card
   (packages waiting, security count, "check now", PBS version, kernel, uptime, "reboot needed"), and the Overview
-  says when HOLY needs a reboot.
+  says when pbs1 needs a reboot.
 - **um-ha replication is incremental:** the replica asks only for files changed since its last copy, plus a
   manifest so deleted files go too. There is a full copy every 5 minutes and after any role change. With 20 s
   checks the history files are megabytes, so a 5-second full copy would be wasteful.
@@ -503,7 +503,7 @@ Fixes from a full bug and UI check.
 
 **Servers** page: see and update both status servers from the one serving the dashboard, as in WebManager.
 
-- A card for each server (CT 214 UptimeMonitor, CT 215 UptimeMonitor2) shows its role (primary serving or
+- A card for each server (CT 114 status1, CT 115 status2) shows its role (primary serving or
   replica with the age of its copy), version and commit, update state, CPU, memory, disk and uptime.
   Buttons: check for updates, install or "update to" the other server's version, automatic updates on/off, and
   sync now (replica). The page also has **Check both** and **Update both**.
@@ -521,14 +521,14 @@ Fixes from a full bug and UI check.
 
 The status site moved off WebManager onto its own pair of containers with automatic failover (agent 1.13.0).
 
-- CT 214 **UptimeMonitor** (GOD, preferred primary) and CT 215 **UptimeMonitor2** (HELP), Debian 13, run the app
+- CT 114 **status1** (pve1, preferred primary) and CT 115 **status2** (pve2), Debian 13, run the app
   under systemd. `um-ha` (`deploy/uptime-ha/`) runs the app only on the primary, copies its data folder to the replica
   every 5 seconds, promotes the replica after 60 seconds of primary failure (only if the gateway still answers), and
-  hands the role back to GOD 2 minutes after GOD is healthy again (a few seconds of downtime). A returning stale
+  hands the role back to pve1 2 minutes after pve1 is healthy again (a few seconds of downtime). A returning stale
   primary saves a backup of its data and rejoins as the replica. `um-update.timer` deploys `main` from GitHub every
   5 minutes, replacing WebManager's deploy on push.
-- Connector HAProxy: new `uptime` backend on `127.0.0.1:8082`, which follows `:8099/active`. `upt.webmgr.dev` arriving
-  on `:8081` (through the `*.webmgr.dev` tunnel wildcard) is forwarded there too.
+- Connector HAProxy: new `uptime` backend on `127.0.0.1:8082`, which follows `:8099/active`. `status.example.com` arriving
+  on `:8081` (through the Cloudflare tunnel) is forwarded there too.
 - Agent 1.13.0 knows about um-ha containers. The app port, which moves with every failover, is left out of service
   discovery and the nightly update health check, so a failover is not reported as a dead service and doesn't roll
   back an update. The agent's CLAUDE.md explains the HA pairs (status site and WebManager), so it doesn't start the
@@ -539,7 +539,7 @@ The status site moved off WebManager onto its own pair of containers with automa
 Internal services and core servers are checked every minute, like the public sites (agent 1.12.0).
 
 - The agent's always-running `hl-poll` service now pings and port-checks every internal service and the core servers
-  (GOD, HELP, HOLY) every 60 seconds and sends the results straight away. It used to happen only with the 5-minute
+  (pve1, pve2, pbs1) every 60 seconds and sends the results straight away. It used to happen only with the 5-minute
   report. A service is marked down after 2 failed checks (2 minutes instead of 10). Plain script, no Claude.
   Change the interval with `"check_every": 60` (seconds, at least 20) in `~/agent/config.json`.
 - The 5-minute report reuses those results instead of checking again, and the dashboard doesn't count them twice.
@@ -556,7 +556,7 @@ Backup server card redesigned (Overview and Backups).
 
 - It gets its own full-width row under the Proxmox hosts, with two columns: storage, stats and server health on the
   left; jobs and problems on the right. Host cards no longer stretch to its height with empty space.
-- Failed PBS tasks are grouped: the same job failing every hour is one line ("Verify job · WD-8tb:v-… · 7×,
+- Failed PBS tasks are grouped: the same job failing every hour is one line ("Verify job · store1:v-… · 7×,
   last 2h ago") instead of a long list. The full list is under "All N failed tasks" as a compact table.
 - Warnings (e.g. garbage collection "WARNINGS: 2") show amber instead of red; jobs that haven't run yet show grey.
 - Stat tiles no longer cut their labels off ("guests (23…"); they show 4 in a row, or 2×2 when narrow.
@@ -618,7 +618,7 @@ Less Claude usage: things a script can do no longer go to Claude.
 - Merged the parallel dashboard work (2.5.1–2.8.1: logs, live update progress, security-only policy, Ask inbox)
   with core-server monitoring and stale-backup handling. The combined agent is **1.10.0**.
 
-- Core servers: GOD, HELP and HOLY get their own cards at the top of Overview and Uptime (ping, Proxmox :8006,
+- Core servers: pve1, pve2 and pbs1 get their own cards at the top of Overview and Uptime (ping, Proxmox :8006,
   PBS :8007, SSH :22, 24-hour bar, uptime). Both agents check all three from the LAN, so a dead host is still
   reported by the agent on the other one. A server counts as DOWN only when no agent can reach it.
   Down, degraded and recovered all send alerts.
@@ -679,7 +679,7 @@ Less Claude usage: things a script can do no longer go to Claude.
 
 ## 2.5.2
 
-- Agent 1.7.1 (fixes first found by the connector1 agent):
+- Agent 1.7.1 (fixes first found by the agent1 agent):
   - After an update, ports bound only to the container itself, and random ports in the ephemeral range
     (32768–60999), no longer count as "lost". This was a false rollback on WebManager (containerd's internal port).
   - An approved retry that gets rolled back again keeps its new "Retry updates" approval. It used to be deleted,

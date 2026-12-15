@@ -6,14 +6,14 @@ of the two hosts is down.
 
 | Piece | Where | What it does |
 | --- | --- | --- |
-| WebManager primary | CT 212 on GOD, `192.168.1.20:8080` | Normal primary |
-| WebManager replica | CT 213 on HELP, `192.168.1.21:8080` | `setup.sh --replica-of`, app hosting on, so it mirrors the database, sites and app data |
+| WebManager primary | CT 112 on pve1, `192.168.1.20:8080` | Normal primary |
+| WebManager replica | CT 113 on pve2, `192.168.1.21:8080` | `setup.sh --replica-of`, app hosting on, so it mirrors the database, sites and app data |
 | `wm-ha` | both WebManager CTs | Promotes the replica / demotes a stale primary, publishes the role |
-| HAProxy | Connector1 (CT 200) and Connector2 (CT 203), `127.0.0.1:8081` | Sends tunnel traffic to the active primary |
+| HAProxy | Agent1 (CT 100) and Agent2 (CT 103), `127.0.0.1:8081` | Sends tunnel traffic to the active primary |
 | Cloudflare tunnel | runs on both connectors | WebManager hostnames point at `http://localhost:8081` |
 
 ```text
-Cloudflare ──tunnel──▶ cloudflared (connector1 / connector2)
+Cloudflare ──tunnel──▶ cloudflared (agent1 / agent2)
                           │
                           ▼
                    HAProxy 127.0.0.1:8081
@@ -39,19 +39,19 @@ Runs every 5 s from `wm-ha.timer` on both servers.
   returns 200 only on the primary that should get traffic. The flag lives in
   `/run/wm-ha`, so a rebooted server never advertises it before its first check.
 
-- **Failback:** CT 212 is the preferred primary (`PREFERRED=1`). When CT 213
-  is primary and CT 212 has been a healthy replica for 2 minutes
-  (`FAILBACK_AFTER`), CT 213 pauses its app containers (`docker pause`, so
-  their data stops changing) and advertises `draining`. CT 212 restarts its
+- **Failback:** CT 112 is the preferred primary (`PREFERRED=1`). When CT 113
+  is primary and CT 112 has been a healthy replica for 2 minutes
+  (`FAILBACK_AFTER`), CT 113 pauses its app containers (`docker pause`, so
+  their data stops changing) and advertises `draining`. CT 112 restarts its
   WebManager, which drops any data sync in flight and pulls a fresh full
-  snapshot right away, and advertises `resync@<when the restart finished>`. When CT 213's nginx access
-  log shows that snapshot finished, it advertises `handover`. CT 212 promotes
+  snapshot right away, and advertises `resync@<when the restart finished>`. When CT 113's nginx access
+  log shows that snapshot finished, it advertises `handover`. CT 112 promotes
   itself (and acknowledges WebManager's "Failed over" banner, since nothing
-  was lost), and CT 213 sees the newer epoch and rejoins it as a replica.
+  was lost), and CT 113 sees the newer epoch and rejoins it as a replica.
   Apps are unavailable for roughly 30–60 seconds, and static sites stay up.
-  It has to be quick because WebManager's watchdog on CT 213 restarts "down"
+  It has to be quick because WebManager's watchdog on CT 113 restarts "down"
   (paused) apps after 1–2 minutes. If the handover isn't done within
-  `HANDOVER_TIMEOUT` (150 s), CT 213 unpauses its apps and retries 30 minutes
+  `HANDOVER_TIMEOUT` (150 s), CT 113 unpauses its apps and retries 30 minutes
   later.
 
 `install.sh` also adds a systemd drop-in that sets
@@ -64,8 +64,8 @@ Install or update (as root inside each WebManager CT):
 ```bash
 bash install.sh <this server's IP> <the other server's IP>
 # (WM_REPO=<WebManager git URL> only if /root/webmanager isn't cloned yet; GATEWAY defaults to the default route)
-# CT 212: bash install.sh 192.168.1.20 192.168.1.21 preferred
-# CT 213: bash install.sh 192.168.1.21 192.168.1.20
+# CT 112: bash install.sh 192.168.1.20 192.168.1.21 preferred
+# CT 113: bash install.sh 192.168.1.21 192.168.1.20
 ```
 
 Logs: `journalctl -u wm-ha`. Config: `/etc/wm-ha.conf` (`FAIL_AFTER`, `MIN_FAILS`, `PREFERRED`, `FAILBACK_AFTER`, `GATEWAY`).
@@ -81,7 +81,7 @@ written next to it as `haproxy.cfg.new` so you can diff it. `--print` only print
 ```bash
 # on each connector, as root (this homelab's addresses):
 bash install-haproxy.sh --webmanager 192.168.1.20,192.168.1.21 --status 192.168.1.30,192.168.1.31 \
-  --status-host upt.webmgr.dev --proxmox 192.168.1.11,192.168.1.10
+  --status-host status.example.com --proxmox 192.168.1.11,192.168.1.10
 ```
 
 It listens on loopback only, so the connectors' nftables rules don't change. The
@@ -93,9 +93,9 @@ nginx routes the request to the site gateway and returns 404.
 ## Proxmox web UI failover
 
 The same HAProxy also listens on `127.0.0.1:8006` (TCP passthrough). It
-sends traffic to HELP (`192.168.1.11:8006`) and switches to GOD
-(`192.168.1.10:8006`) when HELP's UI stops answering. GOD and HELP form one
-cluster (HELLLLP), so either UI manages both hosts and a login works on
+sends traffic to pve2 (`192.168.1.11:8006`) and switches to pve1
+(`192.168.1.10:8006`) when pve2's UI stops answering. pve1 and pve2 form one
+cluster, so either UI manages both hosts and a login works on
 either. Open consoles stay on the host they started on, and new
 connections move over.
 
@@ -108,16 +108,17 @@ quorum returns (or `pvecm expected 1` is run on the surviving host).
 Every public hostname that used to point at `http://192.168.1.20:8080` must
 point at `http://localhost:8081`:
 
-`webmgr.dev`, `web.mhsit.club`, `mhsit.club`, `print-away.com`, `mhscraft.cc`,
-`fingland.cc`, `mhstoday.com`, `fantasy-frc.com`, and the `*.` wildcard of each.
+every site hostname, such as `example.com`, `www.example.com` and
+`app.example.com`. Give each hostname its own route and DNS record (no wildcard
+routes or records).
 
-`pm.mhsit.club`, `pve.mhsit.club` and `proxmox.mhsit.club` (formerly
-`https://192.168.1.11:8006`) must point at `https://localhost:8006`, with
+The Proxmox UI hostnames, such as `pve.example.com` (formerly
+`https://192.168.1.11:8006`), must point at `https://localhost:8006`, with
 "No TLS Verify" kept on.
 
 ## Caveats
 
-- If CT 212 is only cut off from CT 213 and not actually down, both can run
+- If CT 112 is only cut off from CT 113 and not actually down, both can run
   apps until it reconnects and rejoins. Bots and similar apps may then act twice.
 - An update or reboot of the primary that lasts more than 60 seconds swaps
   the roles.

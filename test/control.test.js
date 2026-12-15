@@ -27,16 +27,16 @@ function jwt(email) {
 // whether the auth check let it through.
 const HEX12 = 'a1b2c3d4e5f6';
 const CONTROL_ROUTES = [
-  ['POST', '/api/infra/connector1/tasks', { text: 'uptime' }],
+  ['POST', '/api/infra/agent1/tasks', { text: 'uptime' }],
   ['POST', '/api/infra/_all/tasks', { text: 'uptime' }],
-  ['POST', '/api/infra/connector1/decision', { id: 'nope', decision: 'approve' }],
-  ['POST', '/api/infra/connector1/actions', { type: 'start', vmid: 101 }],
-  ['POST', '/api/infra/connector1/policy', { securityOnly: true }],
-  ['POST', `/api/infra/connector1/tasks/${HEX12}/cancel`, {}],
+  ['POST', '/api/infra/agent1/decision', { id: 'nope', decision: 'approve' }],
+  ['POST', '/api/infra/agent1/actions', { type: 'start', vmid: 101 }],
+  ['POST', '/api/infra/agent1/policy', { securityOnly: true }],
+  ['POST', `/api/infra/agent1/tasks/${HEX12}/cancel`, {}],
   ['POST', '/api/infra/chats', { scope: '_all', title: 'x' }],
   ['POST', '/api/infra/chats/cabc123/rename', { title: 'y' }],
   ['DELETE', '/api/infra/chats/cabc123'],
-  ['DELETE', `/api/infra/connector1/tasks/${HEX12}`],
+  ['DELETE', `/api/infra/agent1/tasks/${HEX12}`],
   ['DELETE', '/api/infra/_all/groups/g0123456789'],
   ['POST', '/api/servers/control', { action: 'check' }],
   ['PUT', '/api/settings', { title: 'Changed' }],
@@ -64,7 +64,7 @@ async function startServer(extraEnv) {
   const env = {
     PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: tmpDir('hs-control-'),
     CF_ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com', CF_ACCESS_AUD: AUD, CF_ACCESS_CERTS_URL: certsUrl,
-    ADMIN_PASSWORD: TOKEN, AGENT_TOKENS: `connector1:${AGENT_TOKEN}`,
+    ADMIN_PASSWORD: TOKEN, AGENT_TOKENS: `agent1:${AGENT_TOKEN}`,
     UM_HA_URL: 'http://127.0.0.1:9', // nothing listens: /api/servers/control answers 502 once past the auth check
     ...extraEnv,
   };
@@ -195,7 +195,7 @@ test('backup plan: only JSON is accepted (CSRF), and the plan is saved off', asy
     const form = await s.call(method, p, { headers: { ...h, 'Content-Type': 'text/plain' }, body: { enabled: true } });
     assert.equal(form.status, 415, `${method} ${p}`);
   }
-  const plan = { guests: { all: true, exclude: [] }, storage: 'HOLY', frequency: { kind: 'every', hours: 2, minute: 0 }, mode: 'snapshot', preUpdateBackup: true };
+  const plan = { guests: { all: true, exclude: [] }, storage: 'pbs1', frequency: { kind: 'every', hours: 2, minute: 0 }, mode: 'snapshot', preUpdateBackup: true };
   const saved = await s.call('PUT', '/api/backup-plan', { headers: h, body: { plan } });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   assert.equal(saved.body.saved, true);
@@ -211,8 +211,8 @@ test('backup plan: only JSON is accepted (CSRF), and the plan is saved off', asy
 test('schedule: signed-in only (never public), commands and users only for people who may control', async t => {
   const dir = tmpDir('hs-sched-');
   writeFixtures(dir);
-  fs.writeFileSync(path.join(dir, 'schedule.json'), JSON.stringify({ connector1: { t: Date.now(), jobs: [
-    { id: 'host|cron:a', kind: 'cron', type: 'cron', name: 'backup-db.sh', host: 'GOD', where: 'GOD', schedule: '30 2 * * *', scheduleText: 'daily at 02:30', parsed: true, tz: 'UTC', command: '/usr/local/bin/backup-db.sh --password=***', user: 'root' },
+  fs.writeFileSync(path.join(dir, 'schedule.json'), JSON.stringify({ agent1: { t: Date.now(), jobs: [
+    { id: 'host|cron:a', kind: 'cron', type: 'cron', name: 'backup-db.sh', host: 'pve1', where: 'pve1', schedule: '30 2 * * *', scheduleText: 'daily at 02:30', parsed: true, tz: 'UTC', command: '/usr/local/bin/backup-db.sh --password=***', user: 'root' },
   ] } }));
   const s = await startServer({ ADMIN_EMAILS: 'owner@example.com', DATA_DIR: dir });
   t.after(() => s.stop());

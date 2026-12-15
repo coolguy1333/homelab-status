@@ -28,13 +28,13 @@ BASE = {"name": "agent1", "host": "10.0.0.2", "self_vmid": 100, "token": "x"}
 
 class ClaudeMdTest(unittest.TestCase):
     def test_this_homelab_renders_exactly_as_before(self):
-        cfg = json.load(open(os.path.join(HERE, "fixtures", "config-connector1.json")))
-        want = open(os.path.join(HERE, "fixtures", "claude-md-connector1.md")).read()
+        cfg = json.load(open(os.path.join(HERE, "fixtures", "config-agent1.json")))
+        want = open(os.path.join(HERE, "fixtures", "claude-md-agent1.md")).read()
         self.assertEqual(render(cfg), want)
 
     def test_bare_config_leaves_the_backup_server_and_ha_sections_out(self):
         out = render(BASE)
-        for gone in ("HOLY", "WD-8tb", "GOD", "HELP", "upt.webmgr.dev", "CT 21", "Backup server", "backup server",
+        for gone in ("pbs1", "store1", "pve1", "pve2", "status.example.com", "CT 21", "Backup server", "backup server",
                      "High-availability", "__", "<!--"):
             self.assertNotIn(gone, out)
         self.assertIn("# Homelab agent: agent1", out)
@@ -53,14 +53,14 @@ class ClaudeMdTest(unittest.TestCase):
 
     def test_ha_pairs_and_status_url(self):
         cfg = {**BASE, "status_url": "status.example.com", "ha_pairs": [
-            {"name": "Status site", "status_site": True, "about": "this dashboard", "text": "CT 300 on pve1 and CT 301 on pve2."},
-            {"name": "Web", "text": "CT 310 and CT 311."},
+            {"name": "Status site", "status_site": True, "about": "this dashboard", "text": "CT 150 on pve1 and CT 151 on pve2."},
+            {"name": "Web", "text": "CT 160 and CT 161."},
             "A plain note.",
         ]}
         out = render(cfg)
         self.assertIn("## High-availability pairs (don't fight them)", out)
-        self.assertIn("- **Status site** (`status.example.com`, this dashboard): CT 300 on pve1 and CT 301 on pve2.", out)
-        self.assertIn("- **Web**: CT 310 and CT 311.", out)
+        self.assertIn("- **Status site** (`status.example.com`, this dashboard): CT 150 on pve1 and CT 151 on pve2.", out)
+        self.assertIn("- **Web**: CT 160 and CT 161.", out)
         self.assertIn("- A plain note.\n\n## Rules", out)
         # Without status_url the pair still renders, just without the address.
         self.assertIn("- **Status site** (this dashboard):", render({**cfg, "status_url": ""}))
@@ -71,7 +71,7 @@ class InstallDefaultsTest(unittest.TestCase):
         src = open(INSTALL).read()
         self.assertIn('cfg.setdefault("core", [])', src)
         self.assertNotRegex(src, r'"server":\s*"\d')   # no backup server address built in
-        self.assertNotIn('"HOLY"', src)
+        self.assertNotIn('"pbs1"', src)
 
 
 class InstallLanRuleTest(unittest.TestCase):
@@ -119,7 +119,7 @@ class UmHaGatewayTest(unittest.TestCase):
             del os.environ["UM_HA_CONF"]
 
     def test_explicit_gateway_wins(self):
-        self.assertEqual(self.load("GATEWAY=10.9.9.9\n").C["GATEWAY"], "10.9.9.9")
+        self.assertEqual(self.load("GATEWAY=10.0.9.9\n").C["GATEWAY"], "10.0.9.9")
 
     def test_default_is_the_default_route(self):
         m = self.load()

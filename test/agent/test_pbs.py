@@ -24,14 +24,14 @@ def load(busy_checks=0, policy=None):
     spec = importlib.util.spec_from_file_location("hl_agent_pbs_test", SRC)
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
-    hl.CFG = {"name": "connector1", "pbs_updates": True, "pbs": {"server": "192.168.1.245"}}
+    hl.CFG = {"name": "agent1", "pbs_updates": True, "pbs": {"server": "192.168.1.245"}}
     hl.log = hl.plog = lambda *a, **k: None
     hl.progress = lambda *a, **k: None
     hl.sync_now = lambda *a, **k: None
     hl.events = []
     hl.event = lambda level, msg, s=None: hl.events.append((level, msg))
     hl.time = types.SimpleNamespace(time=lambda: 0, sleep=lambda s: None, strftime=lambda *a: "20261128")
-    st = {"pending": {}, "policy": policy or {}, "pbsHost": {"name": "HOLY"}}
+    st = {"pending": {}, "policy": policy or {}, "pbsHost": {"name": "pbs1"}}
 
     @contextlib.contextmanager
     def fake_state():
@@ -91,7 +91,7 @@ class PbsInstallTest(unittest.TestCase):
         run = st["runLogs"][-1]
         self.assertEqual(run["target"], "pbs")
         self.assertEqual(run["kind"], "pbs")
-        self.assertEqual(run["title"], "Backup server update: HOLY")
+        self.assertEqual(run["title"], "Backup server update: pbs1")
         self.assertEqual(run["summary"], out)
         self.assertEqual(run["level"], "info")
 

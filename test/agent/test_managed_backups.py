@@ -19,23 +19,23 @@ SRC = os.path.join(HERE, "..", "..", "agent", "hl_agent.py")
 
 # The two jobs made by hand on the owner's cluster (as `pvesh get /cluster/backup` lists them).
 MINE = [
-    {"id": "backup-a3e86d23-5112", "type": "vzdump", "schedule": "*/2:00", "storage": "HOLY", "mode": "snapshot",
+    {"id": "backup-a3e86d23-5112", "type": "vzdump", "schedule": "*/2:00", "storage": "pbs1", "mode": "snapshot",
      "enabled": 1, "all": 1, "exclude": "301,302,207", "notification-mode": "notification-system"},
-    {"id": "backup-aa3a71ea-b226", "type": "vzdump", "schedule": "*/2:00", "storage": "HOLY", "mode": "snapshot",
+    {"id": "backup-aa3a71ea-b226", "type": "vzdump", "schedule": "*/2:00", "storage": "pbs1", "mode": "snapshot",
      "enabled": 1, "vmid": "301,302,207"},
 ]
-GUESTS = {200: "GOD", 212: "GOD", 214: "GOD", 207: "HELP", 213: "HELP", 301: "HELP", 302: "GOD", 900: "HELP"}
-PLAN = {"guests": {"all": True, "exclude": []}, "storage": "HOLY", "mode": "snapshot",
+GUESTS = {200: "pve1", 212: "pve1", 214: "pve1", 207: "pve2", 213: "pve2", 301: "pve2", 302: "pve1", 900: "pve2"}
+PLAN = {"guests": {"all": True, "exclude": []}, "storage": "pbs1", "mode": "snapshot",
         "frequency": {"kind": "every", "hours": 2, "minute": 0}, "retention": None, "preUpdateBackup": True,
         "notificationMode": "notification-system"}
-TIMES = {"GOD": "04:30", "HELP": "05:00"}
+TIMES = {"pve1": "04:30", "pve2": "05:00"}
 
 
 def load(tmp):
     spec = importlib.util.spec_from_file_location("hl_agent_managed_test", SRC)
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
-    hl.CFG = {"name": "connector1", "host": "192.168.1.23", "site_urls": ["https://example.invalid"], "token": "t",
+    hl.CFG = {"name": "agent1", "host": "192.168.1.23", "site_urls": ["https://example.invalid"], "token": "t",
               "exclude_vmids": [], "self_vmid": 200, "backup_wait_min": 30,
               "pbs_updates": True, "pbs": {"server": "192.168.1.245"}}
     hl.DRY = False
@@ -47,7 +47,7 @@ def load(tmp):
     hl.plog = lambda msg, level="info": hl.plogs.append((level, msg))
     hl.progress = lambda *a, **k: None
     hl.sync_now = lambda: None
-    hl.node_name = lambda: "GOD"
+    hl.node_name = lambda: "pve1"
     hl.prune_snapshots = lambda vmid: None
     return hl
 
@@ -114,8 +114,8 @@ class PlanJobs(Base):
         self.assertEqual(len(jobs), 1)
         f = jobs[0]["fields"]
         self.assertEqual(f["schedule"], "0,2,6,8,10,12,14,16,18,20,22:00")
-        self.assertEqual((f["comment"], f["all"], f["storage"], f["mode"]), ("managed by homelab-status", "1", "HOLY", "snapshot"))
-        self.assertEqual(notes, ["No run at 04:00: GOD updates at 04:30, HELP updates at 05:00."])
+        self.assertEqual((f["comment"], f["all"], f["storage"], f["mode"]), ("managed by homelab-status", "1", "pbs1", "snapshot"))
+        self.assertEqual(notes, ["No run at 04:00: pve1 updates at 04:30, pve2 updates at 05:00."])
         self.assertEqual(self.hl.describe_calendar(self.hl.parse_calendar(f["schedule"])),
                          "every 2 hours, on the hour, except 04:00")
 
@@ -127,8 +127,8 @@ class PlanJobs(Base):
     def test_fixed_times_and_mixed_minutes(self):
         plan = dict(PLAN, frequency={"kind": "times", "times": ["01:00", "13:00", "05:20"]})
         jobs, notes = self.hl.plan_jobs(plan, TIMES, GUESTS)
-        self.assertEqual([j["fields"]["schedule"] for j in jobs], ["1,13:00"])   # 05:20 starts during HELP's update
-        self.assertIn("No run at 05:20: GOD updates at 04:30, HELP updates at 05:00.", notes)
+        self.assertEqual([j["fields"]["schedule"] for j in jobs], ["1,13:00"])   # 05:20 starts during pve2's update
+        self.assertIn("No run at 05:20: pve1 updates at 04:30, pve2 updates at 05:00.", notes)
         jobs, _ = self.hl.plan_jobs(dict(plan, frequency={"kind": "times", "times": ["01:00", "13:30"]}), {}, GUESTS)
         self.assertEqual([(j["id"], j["fields"]["schedule"]) for j in jobs], [("hls-backup-1", "1:00"), ("hls-backup-2", "13:30")])
 
@@ -169,7 +169,7 @@ class TurnOnOff(Base):
         self.assertTrue(pve.writes()[0].startswith("pvesh create /cluster/backup --id hls-backup-1"))
 
     def test_turn_off_restores_exactly(self):
-        pve = FakeCluster(MINE + [{"id": "was-off", "type": "vzdump", "schedule": "02:00", "storage": "HOLY", "enabled": 0, "vmid": "212"}])
+        pve = FakeCluster(MINE + [{"id": "was-off", "type": "vzdump", "schedule": "02:00", "storage": "pbs1", "enabled": 0, "vmid": "212"}])
         before = copy.deepcopy(pve.jobs)
         self.apply(pve, self.bp())
         self.assertEqual(sorted(self.s["managedBackups"]["replaced"]), ["backup-a3e86d23-5112", "backup-aa3a71ea-b226"])
@@ -222,7 +222,7 @@ class KeepInStep(Base):
         pve = FakeCluster()
         self.apply(pve, self.bp())
         bp = self.bp(rev=2)
-        bp["updateTimes"] = {"GOD": "06:30", "HELP": "07:00"}
+        bp["updateTimes"] = {"pve1": "06:30", "pve2": "07:00"}
         self.apply(pve, bp)
         self.assertEqual(pve.by("hls-backup-1")["schedule"], "0,2,4,8,10,12,14,16,18,20,22:00")
 
@@ -291,7 +291,7 @@ class PreUpdateBackup(Base):
         super().setUp()
         self.cmds = []
         self.listing = []
-        self.vzdump = (0, "INFO: Finished Backup of VM 212 (00:01:40)\nINFO: Backup job finished successfully")
+        self.vzdump = (0, "INFO: Finished Backup of VM 112 (00:01:40)\nINFO: Backup job finished successfully")
         self.hl.ssh = self.ssh
         self.hl.ssh_json = lambda cmd, *a, **k: (self.cmds.append(cmd), self.listing)[1]
         self.hl.now_ms = lambda: 2_000_000_000_000
@@ -307,7 +307,7 @@ class PreUpdateBackup(Base):
         self.assertEqual(self.hl.pre_update_backup(212, "WebManager (212)"), "done")
         v = [c for c in self.cmds if "vzdump 212" in c]
         self.assertEqual(len(v), 1)
-        self.assertIn("--storage HOLY --mode snapshot", v[0])
+        self.assertIn("--storage pbs1 --mode snapshot", v[0])
         self.assertIn("set -o pipefail", v[0])
 
     def test_skipped_after_a_recent_backup(self):
@@ -320,7 +320,7 @@ class PreUpdateBackup(Base):
         self.assertEqual(self.hl.pre_update_backup(212, "WebManager (212)"), "done")
 
     def test_failure_warns_and_goes_on(self):
-        self.vzdump = (255, "ERROR: Backup of VM 212 failed - storage HOLY not online")
+        self.vzdump = (255, "ERROR: Backup of VM 112 failed - storage pbs1 not online")
         self.assertEqual(self.hl.pre_update_backup(212, "WebManager (212)"), "failed")
         self.assertTrue(any(l == "warn" and "backup before the update failed" in m and "snapshotting and updating as usual" in m
                             for l, m in self.hl.events))

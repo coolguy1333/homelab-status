@@ -1,0 +1,9 @@
+# Reviewed gitleaks findings: made-up test values and docs placeholders, not real secrets.
+17a5315224c6a88e83b937f349e4131eb3c28160:docs/CLOUDFLARE_ACCESS.md:generic-api-key:52
+fe014638e202b33411e2b23473f56903f94e95e4:agent/hl_agent.py:curl-auth-user:1225
+fe014638e202b33411e2b23473f56903f94e95e4:test/agent/test_schedule_scan.py:aws-access-token:389
+fe014638e202b33411e2b23473f56903f94e95e4:test/agent/test_schedule_scan.py:curl-auth-header:375
+fe014638e202b33411e2b23473f56903f94e95e4:test/agent/test_schedule_scan.py:curl-auth-user:126
+fe014638e202b33411e2b23473f56903f94e95e4:test/agent/test_schedule_scan.py:curl-auth-user:375
+fe014638e202b33411e2b23473f56903f94e95e4:test/agent/test_schedule_scan.py:generic-api-key:379
+fe014638e202b33411e2b23473f56903f94e95e4:test/agent/test_schedule_scan.py:generic-api-key:382

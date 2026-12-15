@@ -126,7 +126,7 @@ curl -s $URL/api/status | jq -r '.monitors[] | "\(.status)\t\(.name)"'
   "title": "Uptime Monitor",
   "authed": false,
   "user": null,
-  "auth": { "cloudflare": true, "team": "https://yourteam.cloudflareaccess.com" },
+  "auth": { "cloudflare": true, "team": "https://your-team.cloudflareaccess.com" },
   "version": "1.0.0",
   "counts": { "up": 4, "down": 1, "pending": 0, "paused": 0 },
   "self": {

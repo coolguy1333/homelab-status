@@ -55,7 +55,7 @@ HOST=0.0.0.0
 #ADMIN_PASSWORD=change-me   # API token for scripts
 #SITE_TITLE=Homelab Status
 # Sign-in is Cloudflare Access (see docs/CLOUDFLARE_ACCESS.md)
-#CF_ACCESS_TEAM_DOMAIN=yourteam.cloudflareaccess.com
+#CF_ACCESS_TEAM_DOMAIN=your-team.cloudflareaccess.com
 #CF_ACCESS_AUD=
 #ADMIN_EMAILS=you@gmail.com
 #PUBLIC_URL=https://status.example.com

@@ -17,7 +17,7 @@ def load():
     spec = importlib.util.spec_from_file_location("hl_agent_under_test", SRC)
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
-    hl.CFG = {"name": "connector2", "host": "192.168.1.81", "site_urls": ["https://example.invalid"], "token": "t",
+    hl.CFG = {"name": "agent2", "host": "192.168.1.81", "site_urls": ["https://example.invalid"], "token": "t",
               "exclude_vmids": [], "self_vmid": 203}
     hl.DRY = False
     # The agent's own view of the clock, so a test can fake time without touching the real time module.
@@ -79,15 +79,15 @@ class LeaseTests(unittest.TestCase):
 
     def test_refused_renewal_marks_lost_and_ha_guard_refuses(self):
         hl = self.hl
-        site = FakeSite(hl, [{"granted": False, "holder": "connector1", "what": "run"}])
+        site = FakeSite(hl, [{"granted": False, "holder": "agent1", "what": "run"}])
         with hl.update_lease("run", 60, ttl=60) as L:
             self.assertTrue(wait_for(lambda: L["state"] == "lost"))
-            why = hl.ha_guard(215, "UptimeMonitor2 (215)")
+            why = hl.ha_guard(215, "status2 (215)")
             self.assertIsNotNone(why)
             self.assertIn("lost", why)
             hl.cx = lambda vmid, cmd, t=0: (0, "HA-CHECKED\n")   # a container that isn't in a pair carries on
             self.assertIsNone(hl.ha_guard(101, "plain (101)"))
-        self.assertTrue(any("lost the update lease to connector1" in m for _, m in hl.events))
+        self.assertTrue(any("lost the update lease to agent1" in m for _, m in hl.events))
         self.assertNotIn("release", [op for op, _ in site.calls])  # 3. a lost lease isn't released
 
     def test_unanswered_renewals_past_ttl_mark_lost(self):
@@ -108,7 +108,7 @@ class LeaseTests(unittest.TestCase):
         hl.lease_call = answer
         with hl.update_lease("run", 60, ttl=60) as L:
             self.assertTrue(wait_for(lambda: L["state"] == "lost"))
-            self.assertIsNotNone(hl.ha_guard(215, "UptimeMonitor2 (215)"))
+            self.assertIsNotNone(hl.ha_guard(215, "status2 (215)"))
         self.assertTrue(any("has not answered" in m for _, m in hl.events))
         self.assertNotIn("release", [op for op, _ in site.calls])
 
@@ -135,7 +135,7 @@ class LeaseTests(unittest.TestCase):
         hl.peer_healthy = sick
         hl.time.sleep = lambda s: None
         with hl.update_lease("run", 60, ttl=60):
-            why = hl.ha_guard(215, "UptimeMonitor2 (215)")
+            why = hl.ha_guard(215, "status2 (215)")
         self.assertIn("lost", why)
         self.assertEqual(calls["n"], 1)
 
@@ -154,13 +154,13 @@ class HostRebootTests(unittest.TestCase):
         self.ssh_calls = []
         hl.ssh = lambda cmd, *a, **k: (self.ssh_calls.append(cmd), (0, ""))[1]
         hl.time.sleep = lambda s: None
-        self.item = {"id": "host-reboot-20261127", "kind": "host-reboot", "summary": "Reboot Proxmox host HELP",
+        self.item = {"id": "host-reboot-20261127", "kind": "host-reboot", "summary": "Reboot Proxmox host pve2",
                      "details": "All containers go down.", "t": 1}
         self.st["pending"][self.item["id"]] = dict(self.item)
 
     def test_busy_lease_holds_the_reboot(self):
         hl = self.hl
-        hl.lease_call = lambda op, lid, what="", ttl=0: {"granted": False, "holder": "connector1", "what": "run"}
+        hl.lease_call = lambda op, lid, what="", ttl=0: {"granted": False, "holder": "agent1", "what": "run"}
         t0 = time.time()
         ticks = iter(range(0, 10 ** 6, 3600))
         hl.time.time = lambda: t0 + next(ticks)   # the 2 h wait runs out at once
