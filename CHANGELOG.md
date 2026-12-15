@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.32.4](https://github.com/coolguy1333/homelab-status/compare/v2.32.3...v2.32.4) (2026-12-15)
+
+
+### Bug Fixes
+
+* remove owner-specific setup details ([72fa662](https://github.com/coolguy1333/homelab-status/commit/72fa66256a00166a69e9472624c34d68dac8546c))
+* remove owner-specific setup details ([1134167](https://github.com/coolguy1333/homelab-status/commit/1134167c20a001b4c398bec8f5f8b4e4ee08052a))
+
 ## [2.32.3](https://github.com/coolguy1333/homelab-status/compare/v2.32.2...v2.32.3) (2026-12-14)
 
 
