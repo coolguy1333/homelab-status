@@ -2678,7 +2678,7 @@ def _probe(ip, port, timeout=1.5):
 
 # ------------------------------------------------------------------ where a check runs from
 # The connector checks addresses on its own networks itself. A guest on a network the connector has no route to
-# (e.g. an isolated SDN zone like the club challenge VMs on 10.200.N.0/24, which only the Proxmox host routes) is
+# (e.g. an isolated SDN zone like the club challenge VMs on 10.0.N.0/24, which only the Proxmox host routes) is
 # checked from the Proxmox host instead, in one batched SSH call, so it isn't reported down just because the
 # connector can't reach it.
 LOCAL_NETS = None
