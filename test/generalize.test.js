@@ -114,6 +114,9 @@ test('HAProxy template: rendered from the install arguments, sections left out w
   assert.throws(() => run('--proxmox', '10.0.0.2'), /exactly two/);
   // Nothing of this homelab is left in the template.
   const tmpl = fs.readFileSync(path.join(ROOT, 'deploy', 'webmanager-failover', 'haproxy-connector.cfg.tmpl'), 'utf8');
-  for (const s of ['webmgr', 'GOD', 'HELP', 'CT 21']) assert.ok(!tmpl.includes(s), s);
+  // No real host or container: only example.com names, and no container numbers at all.
+  const hosts = (tmpl.match(/\b[a-z0-9.-]+\.(?:dev|club|cc|com|net|org|io|app)\b/gi) || []).filter((h) => !/(^|\.)example\.(?:com|net|org)$/i.test(h));
+  assert.deepEqual(hosts, []);
+  assert.doesNotMatch(tmpl, /\bCT ?\d{3}\b/);
   assert.doesNotMatch(tmpl, PRIVATE_IPV4);
 });

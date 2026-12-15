@@ -1,6 +1,6 @@
 #!/bin/bash
-# Install or update gh-runner-broker on the runner machine (CT 220). Run as root there, from this folder:
-#   bash install.sh https://upt.webmgr.dev        (reads CI_BROKER_TOKEN from stdin the first time)
+# Install or update gh-runner-broker on the runner machine (CT 120). Run as root there, from this folder:
+#   bash install.sh https://status.example.com        (reads CI_BROKER_TOKEN from stdin the first time)
 # The token must match CI_BROKER_TOKEN in /etc/uptime-monitor.env on the status servers.
 set -euo pipefail
 site=${1:?usage: install.sh <site url>}

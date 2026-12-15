@@ -13,9 +13,9 @@ SRC = os.path.join(HERE, "..", "..", "agent", "hl_agent.py")
 
 SS = ("LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))\n"
       "LISTEN 0 50 *:1716 *:* users:((\"kdeconnectd\",pid=2,fd=9))\n"
-      "LISTEN 0 4096 100.101.102.103:41572 0.0.0.0:* users:((\"tailscaled\",pid=3,fd=20))\n"
+      "LISTEN 0 4096 100.64.0.103:41572 0.0.0.0:* users:((\"tailscaled\",pid=3,fd=20))\n"
       "LISTEN 0 4096 [fd7a:115c:a1e0::1]:35835 [::]:* users:((\"tailscaled\",pid=3,fd=21))\n"
-      "LISTEN 0 4096 10.200.1.12:8080 0.0.0.0:* users:((\"python3\",pid=4,fd=5))\n"
+      "LISTEN 0 4096 10.0.1.12:8080 0.0.0.0:* users:((\"python3\",pid=4,fd=5))\n"
       "LISTEN 0 4096 127.0.0.1:631 0.0.0.0:* users:((\"cupsd\",pid=5,fd=7))\n")
 
 
@@ -23,7 +23,7 @@ def load():
     spec = importlib.util.spec_from_file_location("hl_agent_reach_test", SRC)
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
-    hl.CFG = {"name": "connector2", "host": "192.168.1.81"}
+    hl.CFG = {"name": "agent2", "host": "192.168.1.81"}
     hl.log = lambda *a, **k: None
     hl.LOCAL_NETS = [ipaddress.ip_network("192.168.1.0/24")]
     return hl
@@ -31,7 +31,7 @@ def load():
 
 class ListenFilter(unittest.TestCase):
     def test_only_ports_reachable_at_the_vm_address(self):
-        ports = load().parse_listening(SS, addrs={"10.200.1.12"})
+        ports = load().parse_listening(SS, addrs={"10.0.1.12"})
         self.assertEqual(ports, [(22, "sshd"), (8080, "python3")])   # kdeconnectd/tailscaled: IGNORE_PROCS
 
     def test_containers_unchanged_without_addrs(self):
@@ -43,14 +43,14 @@ class ViaHost(unittest.TestCase):
     def test_routing_choice(self):
         hl = load()
         self.assertFalse(hl.via_host("192.168.1.20"))   # own subnet: checked here
-        self.assertTrue(hl.via_host("10.200.1.10"))      # isolated SDN zone: from the host
+        self.assertTrue(hl.via_host("10.0.1.10"))      # isolated SDN zone: from the host
         self.assertFalse(hl.via_host("8.8.8.8"))         # public: here
         self.assertFalse(hl.via_host("not-an-ip"))
 
     def test_no_known_networks_checks_everything_here(self):
         hl = load()
         hl.LOCAL_NETS = []
-        self.assertFalse(hl.via_host("10.200.1.10"))
+        self.assertFalse(hl.via_host("10.0.1.10"))
 
 
 class HostProbe(unittest.TestCase):
@@ -61,9 +61,9 @@ class HostProbe(unittest.TestCase):
             sent.append(cmd)
             return 0, "1 1 3000123\n0 0 1234\n"
         hl.ssh = ssh
-        r = hl.host_probe([("10.200.1.10", 22), ("10.200.1.10", 0), ("bad;rm", 22)])
+        r = hl.host_probe([("10.0.1.10", 22), ("10.0.1.10", 0), ("bad;rm", 22)])
         self.assertEqual(len(sent), 1, "one SSH call for all of them")
-        self.assertIn("/dev/tcp/10.200.1.10/22", sent[0])
+        self.assertIn("/dev/tcp/10.0.1.10/22", sent[0])
         self.assertIn("ping -c1", sent[0])
         self.assertNotIn("bad;rm", sent[0], "only checked IPv4 addresses reach the shell")
         self.assertEqual(r, [(True, 1.2), (False, 3000.1), (False, None)])
@@ -71,9 +71,9 @@ class HostProbe(unittest.TestCase):
     def test_host_unreachable_leaves_checks_out(self):
         hl = load()
         hl.ssh = lambda *a, **k: (255, "ssh: connect to host 192.168.1.81 port 22: No route to host")
-        self.assertIsNone(hl.host_probe([("10.200.1.10", 22)]))
+        self.assertIsNone(hl.host_probe([("10.0.1.10", 22)]))
         hl.check_services.__globals__["_probe"] = lambda *a, **k: True
-        out = hl.check_services([{"key": "900:22", "ip": "10.200.1.10", "port": 22, "guest": "vm", "vmid": 900}])
+        out = hl.check_services([{"key": "900:22", "ip": "10.0.1.10", "port": 22, "guest": "vm", "vmid": 900}])
         self.assertEqual(out, [], "unknown, not down")
 
 
@@ -90,8 +90,8 @@ class CheckServices(unittest.TestCase):
         try:
             out = hl.check_services([
                 {"key": "212:80", "ip": "192.168.1.20", "port": 80},
-                {"key": "900:22", "ip": "10.200.1.10", "port": 22, "guest": "vm"},
-                {"key": "900:1716", "ip": "10.200.1.10", "port": 1716, "guest": "vm"},
+                {"key": "900:22", "ip": "10.0.1.10", "port": 22, "guest": "vm"},
+                {"key": "900:1716", "ip": "10.0.1.10", "port": 1716, "guest": "vm"},
             ])
         finally:
             hl.socket.create_connection = real_conn
@@ -106,11 +106,11 @@ class CheckServices(unittest.TestCase):
 class Discovery(unittest.TestCase):
     def test_keeps_answering_or_known_ports(self):
         hl = load()
-        hl.vm_ips = lambda vms: {902: "10.200.1.12"}
+        hl.vm_ips = lambda vms: {902: "10.0.1.12"}
         hl.vm_listening = lambda vmid, ip=None: hl.parse_listening(SS, addrs={ip})
         answers = {0: False, 22: True, 1716: False, 8080: False}
         hl.probe_many = lambda items: [answers[p] for _, p in items]
-        vms = [{"vmid": 902, "name": "dc-chris", "status": "running", "guestAgent": True, "uptime": 9999}]
+        vms = [{"vmid": 902, "name": "dc-member3", "status": "running", "guestAgent": True, "uptime": 9999}]
         found, booting = hl.discover_vm_services(vms, known_up={"902:8080"})
         self.assertEqual(sorted(f["key"] for f in found), ["902:22", "902:8080"])
         self.assertFalse(booting)
@@ -122,7 +122,7 @@ class Review(unittest.TestCase):
         sent = []
         hl.ssh = lambda cmd, timeout=120, stdout_only=False, host=None: (sent.append(cmd), (0, ""))[1]
         hl.ssh_json = lambda cmd, timeout=60: []
-        hl.collect_vms("HELP")
+        hl.collect_vms("pve2")
         self.assertTrue(any(c.startswith("awk ") and "/^\\[/{s=1}" in c for c in sent), sent)
 
     def test_failed_network_lookup_isnt_cached(self):
@@ -138,25 +138,25 @@ class Review(unittest.TestCase):
 
     def test_ipv4_is_strict(self):
         hl = load()
-        self.assertTrue(hl._ipv4("10.200.1.5"))
-        self.assertFalse(hl._ipv4("10.200.1.5\n"))
-        self.assertFalse(hl._ipv4("10.200.1.5; reboot"))
+        self.assertTrue(hl._ipv4("10.0.1.5"))
+        self.assertFalse(hl._ipv4("10.0.1.5\n"))
+        self.assertFalse(hl._ipv4("10.0.1.5; reboot"))
 
     def test_seen_up_keeps_a_down_check_through_rediscovery(self):
         hl = load()
         st = {"serviceChecks": [{"key": "902:22", "guest": "vm", "ok": True}]}
         hl.note_vm_up(st, st["serviceChecks"])
-        hl.vm_ips = lambda vms: {902: "10.200.1.12"}
+        hl.vm_ips = lambda vms: {902: "10.0.1.12"}
         hl.vm_listening = lambda vmid, ip=None: [(22, "sshd")]
         hl.probe_many = lambda items: [False] * len(items)      # the VM's network is broken now
-        vms = [{"vmid": 902, "name": "dc-chris", "status": "running", "guestAgent": True, "uptime": 9999}]
+        vms = [{"vmid": 902, "name": "dc-member3", "status": "running", "guestAgent": True, "uptime": 9999}]
         found, _ = hl.discover_vm_services(vms, set(st["vmSeenUp"]))
         self.assertEqual([f["key"] for f in found], ["902:22"])
 
     def test_reapproval_after_a_held_install_gets_a_new_id(self):
         import contextlib
         hl = load()
-        st = {"pending": {}, "handled": {}, "pbsHost": {"name": "HOLY"}}
+        st = {"pending": {}, "handled": {}, "pbsHost": {"name": "pbs1"}}
         @contextlib.contextmanager
         def fake_state():
             yield st

@@ -246,8 +246,8 @@ test('no token: idle, nothing fetched or written, the view says not configured',
 });
 
 test('runner kind: own runner names and self-hosted labels are homelab, the GitHub Actions group is GitHub-hosted', () => {
-  const own = new Set(['god-typer-1']);
-  assert.equal(runnerKind({ runner: 'god-typer-1', labels: [] }, own), 'homelab');
+  const own = new Set(['pve1-typer-1']);
+  assert.equal(runnerKind({ runner: 'pve1-typer-1', labels: [] }, own), 'homelab');
   assert.equal(runnerKind({ runner: null, labels: ['dependabot'], status: 'queued' }), 'homelab', 'Dependabot on self-hosted runners waits for a dependabot-labelled runner');
   assert.equal(runnerKind({ runner: null, labels: ['ubuntu-latest'], status: 'queued' }), 'github');
   assert.equal(runnerKind({ runner: 'GitHub Actions 12', runnerGroup: 'GitHub Actions', labels: ['ubuntu-22.04'] }, own), 'github');
@@ -474,8 +474,8 @@ test('the Local CI page: "not set up" note without a token, and every section wi
   await ci.poll();
   ci.limitedUntil = T0 + 30 * MIN;
   const view = JSON.parse(JSON.stringify(ci.view()));
-  const html = dashboardCi(view, [{ name: 'gh-runner', vmid: 220, host: 'HELP', agent: 'connector2', status: 'running', cpu: 0.2, mem: 1e9, maxmem: 4e9, disk: 5e9, maxdisk: 20e9 }]);
-  for (const s of ['Runners', 'Queue', 'Recent jobs', 'Last 14 days', 'Running on GitHub-hosted runners', 'homelab-site-1', 'PR #46', 'GitHub-hosted', 'Rate limited by GitHub until', 'gh-runner', 'CT 220', 'data-ci-ct="connector2:220"']) assert.ok(html.includes(s), s);
+  const html = dashboardCi(view, [{ name: 'gh-runner', vmid: 120, host: 'pve2', agent: 'agent2', status: 'running', cpu: 0.2, mem: 1e9, maxmem: 4e9, disk: 5e9, maxdisk: 20e9 }]);
+  for (const s of ['Runners', 'Queue', 'Recent jobs', 'Last 14 days', 'Running on GitHub-hosted runners', 'homelab-site-1', 'PR #46', 'GitHub-hosted', 'Rate limited by GitHub until', 'gh-runner', 'CT 120', 'data-ci-ct="agent2:120"']) assert.ok(html.includes(s), s);
   assert.ok(!html.includes('<img src=x'), 'job names are escaped');
   assert.ok(!html.includes('javascript:'), 'only github.com links');
   for (const m of html.matchAll(/href="([^"]+)"/g)) assert.match(m[1], /^https:\/\/github\.com\//);

@@ -87,8 +87,8 @@ optional; leave a key out and its feature (and its part of `CLAUDE.md`) is left 
   "status_url": "status.example.com",
   "ha_pairs": [
     {"name": "Status site", "status_site": true, "about": "this dashboard",
-     "text": "CT 300 `status1` on pve1 (preferred primary) and CT 301 `status2` on pve2, run by um-ha."},
-    {"name": "WebManager", "text": "CT 310 `wm1` on pve1 (preferred primary) and CT 311 `wm2` on pve2, run by wm-ha."},
+     "text": "CT 150 `status1` on pve1 (preferred primary) and CT 151 `status2` on pve2, run by um-ha."},
+    {"name": "WebManager", "text": "CT 160 `wm1` on pve1 (preferred primary) and CT 161 `wm2` on pve2, run by wm-ha."},
     "Rolling back a snapshot of a primary also rolls back its data: let the replica take over first."
   ]
 }

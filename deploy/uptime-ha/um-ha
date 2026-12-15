@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """um-ha: active/passive high availability for the Homelab Status site (Uptime Monitor).
 
-Runs on both status containers (UptimeMonitor on GOD, UptimeMonitor2 on HELP). Exactly one of them is
+Runs on both status containers (status1 on pve1, status2 on pve2). Exactly one of them is
 the primary and runs the app (uptime-monitor.service). The other is a replica: its app is stopped and it
 copies the primary's data folder every few seconds.
 
@@ -57,7 +57,7 @@ DEFAULTS = {
     "GATEWAY": "",   # empty = this machine's default route
     "FAIL_AFTER": "60", "MIN_FAILS": "5", "FAILBACK_AFTER": "120", "HANDOVER_TIMEOUT": "60",
     "FAILBACK_BACKOFF": "1800", "SYNC_EVERY": "5", "CHECK_EVERY": "2", "KEEP_BACKUPS": "8",
-    "LABEL": "",   # shown on the Servers page, e.g. "GOD · CT 214"
+    "LABEL": "",   # shown on the Servers page, e.g. "pve1 · CT 114"
 }
 STATUS_EVERY = 10   # seconds between fetches of the peer's /status
 

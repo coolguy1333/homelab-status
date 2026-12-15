@@ -2,9 +2,9 @@
 # Installs (or updates) Homelab Status with um-ha failover on one of the two status containers.
 # Run as root inside the container, from a checkout of this repo:
 #
-#   UM_HA_TOKEN=<shared secret> [UM_HA_LABEL="GOD · CT 214"] [UM_REPO=<git URL>] bash deploy/uptime-ha/install.sh <this server's IP> <the other server's IP> [preferred] [--primary]
-#     UptimeMonitor  (GOD):  ... install.sh 192.168.1.X 192.168.1.Y preferred --primary
-#     UptimeMonitor2 (HELP): ... install.sh 192.168.1.Y 192.168.1.X
+#   UM_HA_TOKEN=<shared secret> [UM_HA_LABEL="pve1 · CT 114"] [UM_REPO=<git URL>] bash deploy/uptime-ha/install.sh <this server's IP> <the other server's IP> [preferred] [--primary]
+#     status1  (pve1):  ... install.sh 192.168.1.X 192.168.1.Y preferred --primary
+#     status2 (pve2): ... install.sh 192.168.1.Y 192.168.1.X
 #
 # The app's settings go in /etc/uptime-monitor.env (same file on both servers; see README.md).
 # --primary only matters on the very first install (no /var/lib/um-ha/state.json yet).
@@ -100,7 +100,7 @@ CHECK_EVERY=2
 GATEWAY=$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit }}')
 CONF
 fi
-if [ -n "${UM_HA_LABEL:-}" ]; then   # shown on the Servers page, e.g. "GOD · CT 214"
+if [ -n "${UM_HA_LABEL:-}" ]; then   # shown on the Servers page, e.g. "pve1 · CT 114"
   sed -i '/^LABEL=/d' /etc/um-ha.conf
   echo "LABEL=$UM_HA_LABEL" >> /etc/um-ha.conf
 fi

@@ -10,19 +10,19 @@ Object.assign(process.env, env());
 const { Infra } = require('../lib/infra');
 const { validatePlan, prefill, frequencyFromSchedule, retentionFrom } = require('../lib/backupplan');
 
-// The owner's jobs: one cluster job for all but three guests, one for those three (both every 2 hours to HOLY).
+// The owner's jobs: one cluster job for all but three guests, one for those three (both every 2 hours to pbs1).
 const JOBS = [
-  { id: 'backup-a3e86d23-5112', source: 'cluster', schedule: '*/2:00', storage: 'HOLY', mode: 'snapshot', enabled: true,
+  { id: 'backup-a3e86d23-5112', source: 'cluster', schedule: '*/2:00', storage: 'pbs1', mode: 'snapshot', enabled: true,
     all: 1, exclude: '301,302,207', notificationMode: 'notification-system' },
-  { id: 'backup-aa3a71ea-b226', source: 'cluster', schedule: '*/2:00', storage: 'HOLY', mode: 'snapshot', enabled: true, vmid: '301,302,207' },
+  { id: 'backup-aa3a71ea-b226', source: 'cluster', schedule: '*/2:00', storage: 'pbs1', mode: 'snapshot', enabled: true, vmid: '301,302,207' },
 ];
 function agents() {
   return [
-    { name: 'connector1', report: { host: { node: 'GOD' }, pbsHost: { name: 'HOLY' }, schedule: { updates: '04:30' },
+    { name: 'agent1', report: { host: { node: 'pve1' }, pbsHost: { name: 'pbs1' }, schedule: { updates: '04:30' },
       containers: [{ vmid: 200, name: 'connector' }, { vmid: 212, name: 'WebManager' }], vms: [{ vmid: 302, name: 'win' }],
-      backups: { jobs: [{ ...JOBS[0], covers: [200, 212] }, { ...JOBS[1], covers: [302] }], pbs: [{ storage: 'HOLY' }] } } },
-    { name: 'connector2', report: { host: { node: 'HELP' }, schedule: { updates: '05:00' },
-      containers: [{ vmid: 207, name: 'steve' }, { vmid: 213, name: 'WebManager2' }, { vmid: 220, name: 'gh-runner' }],
+      backups: { jobs: [{ ...JOBS[0], covers: [200, 212] }, { ...JOBS[1], covers: [302] }], pbs: [{ storage: 'pbs1' }] } } },
+    { name: 'agent2', report: { host: { node: 'pve2' }, schedule: { updates: '05:00' },
+      containers: [{ vmid: 207, name: 'steve' }, { vmid: 213, name: 'wm-replica' }, { vmid: 220, name: 'gh-runner' }],
       backups: { jobs: [{ ...JOBS[0], covers: [213] }, { ...JOBS[1], covers: [207] }, { id: 'cron', source: 'cron', schedule: '0 3 * * *', storage: 'usb' }] } } },
   ];
 }
@@ -30,7 +30,7 @@ function agents() {
 test('prefill: from the current Proxmox jobs, a cluster job counted once, with where each value came from', () => {
   const p = prefill(agents());
   assert.deepEqual(p.plan.guests, { all: true, exclude: [220] });   // gh-runner isn't in any job now
-  assert.equal(p.plan.storage, 'HOLY');
+  assert.equal(p.plan.storage, 'pbs1');
   assert.deepEqual(p.plan.frequency, { kind: 'every', hours: 2, minute: 0 });
   assert.equal(p.plan.mode, 'snapshot');
   assert.equal(p.plan.retention, null);
@@ -49,7 +49,7 @@ test('prefill with no jobs gives defaults and says so; managed and disabled jobs
   const a = agents();
   for (const x of a) x.report.backups.jobs = x.report.backups.jobs.map(j => ({ ...j, enabled: j.id === 'cron', comment: undefined }));
   assert.equal(prefill(a).from.length, 0);
-  a[0].report.backups.jobs = [{ id: 'hls-backup-1', source: 'cluster', comment: 'managed by homelab-status', schedule: '*/6:00', storage: 'HOLY', covers: [200] }];
+  a[0].report.backups.jobs = [{ id: 'hls-backup-1', source: 'cluster', comment: 'managed by homelab-status', schedule: '*/6:00', storage: 'pbs1', covers: [200] }];
   const p = prefill(a);
   assert.deepEqual(p.from, []);
   assert.match(p.sources.all, /defaults/);
@@ -69,8 +69,8 @@ test('schedules and retention the prefill understands', () => {
 });
 
 test('validatePlan checks every field', () => {
-  const ok = { guests: { all: true, exclude: ['207', 207, 'x'] }, storage: 'HOLY', frequency: { kind: 'every', hours: '2', minute: 0 }, mode: 'snapshot' };
-  const v = validatePlan(ok, ['HOLY']);
+  const ok = { guests: { all: true, exclude: ['207', 207, 'x'] }, storage: 'pbs1', frequency: { kind: 'every', hours: '2', minute: 0 }, mode: 'snapshot' };
+  const v = validatePlan(ok, ['pbs1']);
   assert.deepEqual(v.guests, { all: true, exclude: [207] });
   assert.equal(v.preUpdateBackup, true);
   assert.deepEqual(validatePlan({ ...ok, frequency: { kind: 'times', times: '13:00, 01:00' } }).frequency, { kind: 'times', times: ['01:00', '13:00'] });
@@ -86,12 +86,12 @@ test('validatePlan checks every field', () => {
     [{ ...ok, mode: 'rsync' }, /Mode/],
     [{ ...ok, retention: { keepLast: -1 } }, /whole number/],
   ];
-  for (const [p, re] of bad) assert.throws(() => validatePlan(p, ['HOLY']), e => e.status === 400 && re.test(e.message), JSON.stringify(p));
+  for (const [p, re] of bad) assert.throws(() => validatePlan(p, ['pbs1']), e => e.status === 400 && re.test(e.message), JSON.stringify(p));
 });
 
 function infraWithAgents(dir = tmpDir()) {
   const infra = new Infra(dir, null);
-  infra.tokens = new Map([['connector1', 't1'], ['connector2', 't2']]);
+  infra.tokens = new Map([['agent1', 't1'], ['agent2', 't2']]);
   for (const a of agents()) infra.data.agents[a.name] = { receivedAt: Date.now(), report: a.report };
   return infra;
 }
@@ -101,18 +101,18 @@ test('plan is off by default: nothing goes to the agents until it is saved, and 
   const v = infra.backupPlanView();
   assert.equal(v.saved, false);
   assert.equal(v.enabled, false);
-  assert.equal(v.owner, 'connector1');
-  assert.equal(v.plan.storage, 'HOLY');
-  assert.equal(infra.outbox('connector1').backupPlan, undefined);
+  assert.equal(v.owner, 'agent1');
+  assert.equal(v.plan.storage, 'pbs1');
+  assert.equal(infra.outbox('agent1').backupPlan, undefined);
   assert.throws(() => infra.setBackupPlanEnabled(true, 'me'), /Save the plan first/);
 
   const saved = infra.saveBackupPlan({ ...v.plan, mode: 'stop' }, 'owner@example.com');
   assert.equal(saved.enabled, false);
   assert.equal(saved.sources.storage, v.sources.storage);         // unchanged: still says where it came from
   assert.equal(saved.sources.mode, 'Set by owner@example.com.');
-  const out = infra.outbox('connector2').backupPlan;
+  const out = infra.outbox('agent2').backupPlan;
   assert.equal(out.enabled, false);
-  assert.deepEqual(out.updateTimes, { GOD: '04:30', HELP: '05:00' });
+  assert.deepEqual(out.updateTimes, { pve1: '04:30', pve2: '05:00' });
   assert.equal(out.plan.mode, 'stop');
 });
 
@@ -120,20 +120,20 @@ test('turn on / off bumps the revision every agent sees; overwrite only names ma
   const dir = tmpDir();
   const infra = infraWithAgents(dir);
   infra.saveBackupPlan(infra.backupPlanView().plan, 'me');
-  const r1 = infra.outbox('connector1').backupPlan.rev;
+  const r1 = infra.outbox('agent1').backupPlan.rev;
   infra.setBackupPlanEnabled(true, 'me');
-  const on = infra.outbox('connector1').backupPlan;
+  const on = infra.outbox('agent1').backupPlan;
   assert.equal(on.enabled, true);
   assert.ok(on.rev > r1);
-  assert.equal(infra.outbox('connector2').backupPlan.enabled, true);
+  assert.equal(infra.outbox('agent2').backupPlan.enabled, true);
   assert.throws(() => infra.overwriteManagedJob('backup-a3e86d23-5112', 'me'), /Not a job Homelab Status manages/);
   infra.overwriteManagedJob('hls-backup-1', 'me');
-  assert.ok(infra.outbox('connector1').backupPlan.overwrite['hls-backup-1'] > 0);
+  assert.ok(infra.outbox('agent1').backupPlan.overwrite['hls-backup-1'] > 0);
   infra.setBackupPlanEnabled(false, 'me');
-  assert.equal(infra.outbox('connector1').backupPlan.enabled, false);
+  assert.equal(infra.outbox('agent1').backupPlan.enabled, false);
   // kept across a restart
   infra.saveNow();
   const again = new Infra(dir, null);
   assert.equal(again.data.backupPlan.enabled, false);
-  assert.equal(again.data.backupPlan.plan.storage, 'HOLY');
+  assert.equal(again.data.backupPlan.plan.storage, 'pbs1');
 });

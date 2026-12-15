@@ -50,23 +50,23 @@ test('get_overview', async () => {
   assert.equal(o.version, '9.9.9');
   assert.equal(o.ha_role, 'primary');
   assert.equal(o.counts.agents_total, 2);
-  assert.equal(o.counts.agents_online, 1);           // connector2 reported an hour ago
-  assert.equal(o.counts.approvals_waiting, 3);       // p1 on both, p2 only on connector2 (decided on connector1)
+  assert.equal(o.counts.agents_online, 1);           // agent2 reported an hour ago
+  assert.equal(o.counts.approvals_waiting, 3);       // p1 on both, p2 only on agent2 (decided on agent1)
   assert.equal(o.counts.containers_stopped, 2);
   assert.equal(o.counts.vms_running, 1);
   assert.equal(o.counts.vms_total, 2);
-  assert.ok(o.needs_attention.some(i => i.text === 'VM vm-server (103) on HELP is stopped' && i.level === 'error'));
+  assert.ok(o.needs_attention.some(i => i.text === 'VM vm-server (103) on pve2 is stopped' && i.level === 'error'));
   assert.equal(o.counts.monitors_down, 0);
   for (const i of o.needs_attention) {
     assert.deepEqual(keys(i), ['area', 'level', 'text']);
     assert.ok(['error', 'warn', 'info'].includes(i.level));
   }
   const texts = o.needs_attention.map(i => i.text).join('\n');
-  assert.match(texts, /Agent connector2 \(HELP\) offline/);
-  assert.match(texts, /HOLY \(PBS\) is DOWN/);
+  assert.match(texts, /Agent agent2 \(pve2\) offline/);
+  assert.match(texts, /pbs1 \(PBS\) is DOWN/);
   assert.match(texts, /ct3: last update rolled-back/);
   assert.match(texts, /2 internal services down: ct0:80, vm-desktop:3389/);
-  assert.match(texts, /GOD storage local is 95% full/);
+  assert.match(texts, /pve1 storage local is 95% full/);
   assert.equal(o.needs_attention[0].level, 'error');
   assert.equal(o.needs_attention[o.needs_attention.length - 1].level, 'info');
 });
@@ -200,14 +200,14 @@ test('list_containers', async () => {
   const { run } = setup();
   const p = await run('list_containers');
   assert.equal(p.total, 12);
-  const c = p.items.find(x => x.vmid === 200 && x.agent === 'connector1');
+  const c = p.items.find(x => x.vmid === 200 && x.agent === 'agent1');
   assert.deepEqual(keys(c), ['agent', 'cpu_pct', 'disk_pct', 'failed_services', 'last_backup_at', 'mem_pct', 'name', 'status', 'updates', 'vmid']);
   assert.deepEqual(c.updates, { total: 0, security: 0 });
   assert.equal(c.mem_pct, 50);
   assert.equal(c.disk_pct, 50);
   assert.deepEqual(c.failed_services, ['80 (nginx)']);
   assert.ok(ISO.test(c.last_backup_at));
-  assert.equal((await run('list_containers', { agent: 'connector2' })).total, 6);
+  assert.equal((await run('list_containers', { agent: 'agent2' })).total, 6);
   assert.equal((await run('list_containers', { status: 'stopped' })).total, 2);
   assert.equal((await run('list_containers', { limit: 5, offset: 10 })).items.length, 2);
   await assert.rejects(run('list_containers', { agent: 'connector9' }), /Unknown agent/);
@@ -219,7 +219,7 @@ test('list_vms', async () => {
   assert.equal(p.total, 2);
   const v = p.items.find(x => x.vmid === 102);
   assert.deepEqual(keys(v), ['agent', 'cpu_pct', 'disk_bytes', 'failed_services', 'guest_agent', 'last_backup_at', 'mem_pct', 'name', 'start_at_boot', 'status', 'uptime_s', 'vmid']);
-  assert.equal(v.agent, 'connector2');
+  assert.equal(v.agent, 'agent2');
   assert.equal(v.cpu_pct, 25);
   assert.equal(v.mem_pct, 25);
   assert.equal(v.uptime_s, 7200);
@@ -229,8 +229,8 @@ test('list_vms', async () => {
   assert.equal(off.uptime_s, null);
   assert.ok(ISO.test(off.last_backup_at));
   assert.equal((await run('list_vms', { status: 'running' })).total, 1);
-  assert.equal((await run('list_vms', { agent: 'connector1' })).total, 0);
-  const sv = (await run('list_services', { agent: 'connector2' })).items;
+  assert.equal((await run('list_vms', { agent: 'agent1' })).total, 0);
+  const sv = (await run('list_services', { agent: 'agent2' })).items;
   assert.equal(sv.find(s => s.vmid === 102).guest, 'vm');
 });
 
@@ -244,49 +244,49 @@ test('list_approvals: waiting items only, at most 50 packages', async () => {
   assert.equal(p1.packages_total, 80);
   assert.deepEqual(p1.packages[0], { name: 'pkg0', from: '1.0', to: '1.1' });
   assert.ok(ISO.test(p1.since));
-  assert.equal((await run('list_approvals', { agent: 'connector1' })).items.length, 1);
+  assert.equal((await run('list_approvals', { agent: 'agent1' })).items.length, 1);
 });
 
 test('list_update_runs and get_update_run', async () => {
   const { run } = setup();
-  const { items } = await run('list_update_runs', { agent: 'connector1' });
+  const { items } = await run('list_update_runs', { agent: 'agent1' });
   assert.equal(items.length, 1);
   const r = items[0];
   assert.deepEqual(keys(r), ['containers', 'finished_at', 'id', 'mode', 'outcome', 'result', 'started_at', 'title']);
   assert.deepEqual(r.outcome, { installed: 1, held: 1, rolled_back: 1, failed: 0 });
   assert.equal(r.result, 'problems');
   assert.ok(ISO.test(r.started_at) && ISO.test(r.finished_at));
-  const full = await run('get_update_run', { agent: 'connector1', id: 'abc123' });
+  const full = await run('get_update_run', { agent: 'agent1', id: 'abc123' });
   assert.equal(full.log.length, 100);
   assert.deepEqual(keys(full.log[0]), ['level', 'message', 't']);
   assert.deepEqual(full.containers_outcome.map(o => o.outcome), ['installed', 'held', 'rolled_back', 'up_to_date']);
   assert.deepEqual(keys(full.containers_outcome[0]), ['detail', 'name', 'outcome', 'vmid']);
-  assert.equal((await run('get_update_run', { agent: 'connector1', id: 'abc123', log_lines: 200 })).log.length, 200);
-  await assert.rejects(run('get_update_run', { agent: 'connector1', id: 'abc123', log_lines: 201 }), ToolError);
-  await assert.rejects(run('get_update_run', { agent: 'connector1', id: 'ffffff' }), /No update run/);
+  assert.equal((await run('get_update_run', { agent: 'agent1', id: 'abc123', log_lines: 200 })).log.length, 200);
+  await assert.rejects(run('get_update_run', { agent: 'agent1', id: 'abc123', log_lines: 201 }), ToolError);
+  await assert.rejects(run('get_update_run', { agent: 'agent1', id: 'ffffff' }), /No update run/);
   await assert.rejects(run('list_update_runs', {}), /agent is required/);
-  assert.deepEqual((await run('list_update_runs', { agent: 'connector2' })).items, []);
+  assert.deepEqual((await run('list_update_runs', { agent: 'agent2' })).items, []);
 });
 
 test('get_backups', async () => {
   const { run } = setup();
-  const b = await run('get_backups', { agent: 'connector1' });
+  const b = await run('get_backups', { agent: 'agent1' });
   assert.deepEqual(keys(b), ['failed_runs', 'jobs', 'last_backups', 'overlaps', 'stale_backups', 'unreachable_storage']);
   assert.equal(b.jobs.length, 1);
   assert.deepEqual(keys(b.jobs[0]), ['enabled', 'guests', 'hosts', 'id', 'last_runs', 'managed', 'mode', 'name', 'next_runs', 'retention',
     'schedule', 'schedule_text', 'source', 'storage', 'time_zone']);
   assert.deepEqual([b.jobs[0].id, b.jobs[0].source, b.jobs[0].schedule, b.jobs[0].storage, b.jobs[0].enabled, b.jobs[0].hosts],
-    ['backup-1', 'cluster', '02:00', 'pbs', true, ['GOD']]);
+    ['backup-1', 'cluster', '02:00', 'pbs', true, ['pve1']]);
   assert.deepEqual(b.jobs[0].guests.map(g => g.vmid), [200, 201]);
   // Both agents report the same cluster-wide job: it is listed once, with both hosts (it used to be listed twice).
   const all = await run('get_backups');
   assert.equal(all.jobs.length, 1);
-  assert.deepEqual(all.jobs[0].hosts, ['GOD', 'HELP']);
+  assert.deepEqual(all.jobs[0].hosts, ['pve1', 'pve2']);
   assert.equal(b.last_backups.length, 6);
   assert.deepEqual(keys(b.last_backups[0]), ['agent', 'at', 'name', 'size', 'verified', 'vmid']);
   assert.deepEqual(b.failed_runs.map(r => r.vmid), [201]);
   assert.deepEqual(b.stale_backups.map(s => [s.vmid, s.state]).sort(), [[201, 'stale'], [204, 'missing']]);
-  assert.deepEqual(b.unreachable_storage, [{ agent: 'connector1', storage: 'nfs-old' }]);
+  assert.deepEqual(b.unreachable_storage, [{ agent: 'agent1', storage: 'nfs-old' }]);
 });
 
 test('list_events: filters, newest first, limits', async () => {
@@ -299,7 +299,7 @@ test('list_events: filters, newest first, limits', async () => {
   assert.equal((await run('list_events', { limit: 200 })).items.length, 200);
   await assert.rejects(run('list_events', { limit: 500 }), ToolError);
   assert.ok((await run('list_events', { level: 'error', limit: 200 })).items.every(e => e.level === 'error'));
-  assert.equal((await run('list_events', { agent: 'connector2' })).total, 150);
+  assert.equal((await run('list_events', { agent: 'agent2' })).total, 150);
   const since = new Date(Date.now() - 10.5 * 60e3).toISOString();
   assert.equal((await run('list_events', { since })).total, 22);
   await assert.rejects(run('list_events', { since: 'yesterday-ish' }), /ISO 8601/);
@@ -307,16 +307,16 @@ test('list_events: filters, newest first, limits', async () => {
 
 test('get_agent_logs: default 100, max 200, oldest first, chat hidden', async () => {
   const { run } = setup();
-  const l = await run('get_agent_logs', { agent: 'connector1' });
+  const l = await run('get_agent_logs', { agent: 'agent1' });
   assert.deepEqual(keys(l), ['agent', 'lines']);
   assert.equal(l.lines.length, 100);
   assert.deepEqual(keys(l.lines[0]), ['level', 'message', 'process', 't']);
   assert.ok(l.lines[0].t < l.lines[99].t);
   assert.equal(l.lines[99].message, 'answered by script (no Claude): [chat message hidden]');
-  assert.equal((await run('get_agent_logs', { agent: 'connector1', limit: 200 })).lines.length, 200);
-  await assert.rejects(run('get_agent_logs', { agent: 'connector1', limit: 201 }), ToolError);
-  assert.ok((await run('get_agent_logs', { agent: 'connector1', level: 'error' })).lines.every(x => x.level === 'error'));
-  assert.deepEqual((await run('get_agent_logs', { agent: 'connector2' })).lines, []);
+  assert.equal((await run('get_agent_logs', { agent: 'agent1', limit: 200 })).lines.length, 200);
+  await assert.rejects(run('get_agent_logs', { agent: 'agent1', limit: 201 }), ToolError);
+  assert.ok((await run('get_agent_logs', { agent: 'agent1', level: 'error' })).lines.every(x => x.level === 'error'));
+  assert.deepEqual((await run('get_agent_logs', { agent: 'agent2' })).lines, []);
 });
 
 test('get_claude_usage', async () => {
@@ -329,7 +329,7 @@ test('get_claude_usage', async () => {
   assert.equal(u.recent[0].tokens, 17);
   assert.equal(u.recent.find(r => r.kind === 'review').label, 'update review: ct1');
   assert.equal(u.recent.find(r => r.kind === 'task').label, 'chat message');
-  assert.equal((await run('get_claude_usage', { agent: 'connector1' })).today.runs, 2);
+  assert.equal((await run('get_claude_usage', { agent: 'agent1' })).today.runs, 2);
 });
 
 test('list_services', async () => {
@@ -338,8 +338,8 @@ test('list_services', async () => {
   assert.equal(p.total, 3);
   assert.deepEqual(keys(p.items[0]), ['agent', 'check', 'container', 'guest', 'ip', 'last_check_at', 'port', 'process', 'response_ms', 'since', 'status', 'uptime_24h', 'vmid']);
   assert.deepEqual((await run('list_services', { status: 'down' })).items.map(s => s.port), [80, 3389]);
-  assert.equal((await run('list_services', { agent: 'connector2' })).total, 1);
-  assert.equal((await run('list_services', { agent: 'connector1' })).items[0].guest, 'container');
+  assert.equal((await run('list_services', { agent: 'agent2' })).total, 1);
+  assert.equal((await run('list_services', { agent: 'agent1' })).items[0].guest, 'container');
 });
 
 test('every time field is ISO 8601 or null', async () => {
@@ -350,7 +350,7 @@ test('every time field is ISO 8601 or null', async () => {
     if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (timeKeys.test(k) && typeof x !== 'object') assert.ok(isoOrNull(x), `${where}.${k} = ${x}`); walk(x, `${where}.${k}`); }
   };
   for (const t of tools) {
-    const want = { agent: 'connector1', id: t.name === 'get_monitor' ? 'm0000' : 'abc123' };
+    const want = { agent: 'agent1', id: t.name === 'get_monitor' ? 'm0000' : 'abc123' };
     const a = Object.fromEntries((t.inputSchema.required || []).map(k => [k, want[k]]));
     walk(await run(t.name, a), t.name);
   }
@@ -360,11 +360,11 @@ test('no secret appears in any tool output', async () => {
   const { tools, run } = setup();
   const outputs = [];
   for (const t of tools) {
-    const variants = [{}, { agent: 'connector1' }, { agent: 'connector2' }, { limit: 200 }];
+    const variants = [{}, { agent: 'agent1' }, { agent: 'agent2' }, { limit: 200 }];
     for (const v of variants) {
       const a = { ...v };
       if (t.name === 'get_monitor') { a.id = 'm0000'; delete a.agent; delete a.limit; }
-      if (t.name === 'get_update_run') { a.agent = 'connector1'; a.id = 'abc123'; a.log_lines = 200; delete a.limit; }
+      if (t.name === 'get_update_run') { a.agent = 'agent1'; a.id = 'abc123'; a.log_lines = 200; delete a.limit; }
       for (const k of Object.keys(a)) if (!(k in t.inputSchema.properties)) delete a[k];
       try { outputs.push(JSON.stringify(await run(t.name, a))); } catch (err) { assert.ok(err instanceof ToolError, `${t.name}: ${err.message}`); }
     }
@@ -383,9 +383,9 @@ test('list_schedule: window, filters, overlaps, and commands only for people who
   const infra = new Infra(dir, null);
   const { buildSchedule } = require('../lib/schedule');
   const now = Date.now();
-  infra.storeSchedule('connector1', { t: now, jobs: [
-    { id: 'host|cron:a', kind: 'cron', type: 'cron', name: 'backup-db.sh', host: 'GOD', where: 'GOD', schedule: '*/10 * * * *', scheduleText: 'every 10 minutes', parsed: true, tz: 'UTC', command: '/usr/local/bin/backup-db.sh --password=***', user: 'root' },
-    { id: 'guest:200|cron:b', kind: 'container', type: 'cron', name: 'poll.sh', host: 'GOD', where: 'web (200)', guest: { vmid: 200, name: 'web' }, schedule: '0 * * * *', scheduleText: 'every hour', parsed: true, tz: 'UTC' },
+  infra.storeSchedule('agent1', { t: now, jobs: [
+    { id: 'host|cron:a', kind: 'cron', type: 'cron', name: 'backup-db.sh', host: 'pve1', where: 'pve1', schedule: '*/10 * * * *', scheduleText: 'every 10 minutes', parsed: true, tz: 'UTC', command: '/usr/local/bin/backup-db.sh --password=***', user: 'root' },
+    { id: 'guest:200|cron:b', kind: 'container', type: 'cron', name: 'poll.sh', host: 'pve1', where: 'web (200)', guest: { vmid: 200, name: 'web' }, schedule: '0 * * * *', scheduleText: 'every hour', parsed: true, tz: 'UTC' },
   ] });
   const schedule = opts => buildSchedule({ agents: Object.entries(infra.data.agents).map(([name, a]) => ({ name, ...a })), scans: infra.scheduleScans() }, opts);
   const admin = { email: 'owner@example.com' }, viewer = { email: 'viewer@example.com' };
@@ -415,5 +415,5 @@ test('list_schedule: window, filters, overlaps, and commands only for people who
   assert.ok(Date.parse(w.to) - Date.parse(w.from) <= 8 * 86400e3);
   await assert.rejects(t.run({ from: new Date(now + 3600e3).toISOString(), to: new Date(now).toISOString() }, admin), ToolError);
   // agents that send no scan are named
-  assert.ok(all.not_read.some(s => s.agent === 'connector2' && /needs 1\.26/.test(s.note)));
+  assert.ok(all.not_read.some(s => s.agent === 'agent2' && /needs 1\.26/.test(s.note)));
 });

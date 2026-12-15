@@ -2376,7 +2376,7 @@ IGNORE_PORTS = {25, 111, 631, 5355}  # mail relay, rpcbind, cups, llmnr: noise, 
 # a trail of stale checks behind. tailscaled's peerapi ports, KDE Connect.
 IGNORE_PROCS = {"tailscaled", "kdeconnectd"}
 
-# Status-site containers (UptimeMonitor / UptimeMonitor2) run um-ha: the app listens only on whichever one is
+# Status-site containers (status1 / status2) run um-ha: the app listens only on whichever one is
 # primary, so its port moves on every failover. It is left out of discovery and update health checks (the
 # public monitor for the site and um-ha's own :8099 cover it); otherwise a failover would look like a dead
 # service, and a failover during a nightly update would look like a broken update and trigger a rollback.
@@ -4533,7 +4533,7 @@ def check_host_updates():
 
 
 # ------------------------------------------------------------------ backup server (PBS) host updates
-# One agent owns the backup server's own updates (config "pbs_updates": true, on connector1), so it gets the same
+# One agent owns the backup server's own updates (config "pbs_updates": true, on agent1), so it gets the same
 # treatment as a Proxmox host: checked nightly and on demand, updates and reboots wait for approval, and the
 # result shows on the dashboard's Updates page. The other agent leaves it alone, so nothing happens twice.
 
@@ -4775,7 +4775,7 @@ def cmd_update(mode=None):
 
 
 # ------------------------------------------------------------------ one host updates at a time
-# Both halves of an HA pair (WebManager 212/213, UptimeMonitor 214/215, the two tunnel connectors) live on different
+# Both halves of an HA pair (WebManager 112/113, status1 114/115, the two tunnel connectors) live on different
 # Proxmox hosts. So that they are never updated or rebooted together, anything that can take containers down (an
 # update run, a single container update, an approved host reboot) first takes the datacenter-wide "updates" lease
 # from the dashboard: the other agent waits until it is released (or expires, LEASE_TTL after the last renewal).

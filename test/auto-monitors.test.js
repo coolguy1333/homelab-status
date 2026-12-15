@@ -19,7 +19,7 @@ const freePort = () => new Promise(r => { const s = http.createServer(); s.liste
 function mon(id, host, extra = {}) {
   return { id, name: host, type: 'http', target: `https://${host}/`, port: null, interval: 600, timeout: 10, retries: 0,
     method: 'GET', acceptedStatus: '200-499', keyword: '', invertKeyword: false, ignoreTls: false, followRedirects: true,
-    paused: false, createdAt: 1, updatedAt: 1, autoHost: host, autoBy: 'connector1', ...extra };
+    paused: false, createdAt: 1, updatedAt: 1, autoHost: host, autoBy: 'agent1', ...extra };
 }
 
 async function startServer({ monitors, seen }) {
@@ -29,7 +29,7 @@ async function startServer({ monitors, seen }) {
   const port = await freePort();
   const env = {
     PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dir,
-    ADMIN_PASSWORD: TOKEN, AGENT_TOKENS: `connector1:${A1},connector2:${A2}`, UM_HA_URL: 'http://127.0.0.1:9',
+    ADMIN_PASSWORD: TOKEN, AGENT_TOKENS: `agent1:${A1},agent2:${A2}`, UM_HA_URL: 'http://127.0.0.1:9',
   };
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
@@ -63,7 +63,7 @@ test('a hostname no agent reported for a day loses its auto monitor; paused, new
       mon('a00000000004', 'd.example.com'), mon('a00000000005', 'e.example.com', { autoHost: undefined, autoBy: undefined }),
       mon('a00000000006', 'f.example.com', { name: 'My F' }), mon('a00000000007', 'g.example.com')],
     seen: { hosts: { 'a.example.com': now - 2 * DAY, 'b.example.com': now - 2 * DAY, 'c.example.com': now - 2 * DAY,
-      'e.example.com': now - 2 * DAY, 'f.example.com': now, 'g.example.com': now }, agents: { connector1: now, connector2: now }, reports: { connector1: now, connector2: now } },
+      'e.example.com': now - 2 * DAY, 'f.example.com': now, 'g.example.com': now }, agents: { agent1: now, agent2: now }, reports: { agent1: now, agent2: now } },
   });
   t.after(() => s.stop());
   const r = await s.report(A1, [{ host: 'b.example.com', name: 'Bee' }, { host: 'f.example.com' }, { host: 'g.example.com' }]);
@@ -86,29 +86,29 @@ test('nothing is removed when most auto monitors vanish at once, or another agen
   const now = Date.now();
   const monitors = ['a', 'b', 'c', 'd'].map((x, i) => mon(`b0000000000${i}`, `${x}.example.com`));
   const old = Object.fromEntries(['a', 'b', 'c', 'd'].map(x => [`${x}.example.com`, now - 2 * DAY]));
-  const s1 = await startServer({ monitors, seen: { hosts: old, agents: { connector1: now, connector2: now }, reports: { connector1: now, connector2: now } } });
+  const s1 = await startServer({ monitors, seen: { hosts: old, agents: { agent1: now, agent2: now }, reports: { agent1: now, agent2: now } } });
   t.after(() => s1.stop());
   await s1.report(A1, [{ host: 'd.example.com' }]);   // 3 of 4 gone: looks like broken discovery
   assert.equal((await s1.hosts()).length, 4);
   assert.match(s1.log(), /not removing them all at once/);
 
   const s2 = await startServer({ monitors, seen: { hosts: { ...old, 'b.example.com': now, 'c.example.com': now, 'd.example.com': now },
-    agents: { connector1: now, connector2: now - 3 * 3600e3 }, reports: { connector1: now, connector2: now } } });
+    agents: { agent1: now, agent2: now - 3 * 3600e3 }, reports: { agent1: now, agent2: now } } });
   t.after(() => s2.stop());
   await s2.report(A1, [{ host: 'b.example.com' }, { host: 'c.example.com' }, { host: 'd.example.com' }]);
-  assert.equal((await s2.hosts()).length, 4, 'connector2 quiet for 3 h: a.example.com may only be on its tunnel');
+  assert.equal((await s2.hosts()).length, 4, 'agent2 quiet for 3 h: a.example.com may only be on its tunnel');
 
   // An agent whose list went empty 2 h ago (cloudflared down?) holds removals for 48 h.
   const s3 = await startServer({ monitors, seen: { hosts: { ...old, 'b.example.com': now, 'c.example.com': now, 'd.example.com': now },
-    agents: { connector1: now - 2 * 3600e3, connector2: now }, reports: { connector1: now, connector2: now } } });
+    agents: { agent1: now - 2 * 3600e3, agent2: now }, reports: { agent1: now, agent2: now } } });
   t.after(() => s3.stop());
   await s3.report(A1, []);
   assert.equal((await s3.hosts()).length, 4);
 
   // An agent that hasn't reported at all in the last hour holds them too.
   const s4 = await startServer({ monitors, seen: { hosts: { ...old, 'b.example.com': now, 'c.example.com': now, 'd.example.com': now },
-    agents: { connector1: now, connector2: now }, reports: { connector1: now } } });
+    agents: { agent1: now, agent2: now }, reports: { agent1: now } } });
   t.after(() => s4.stop());
   await s4.report(A1, [{ host: 'b.example.com' }, { host: 'c.example.com' }, { host: 'd.example.com' }]);
-  assert.equal((await s4.hosts()).length, 4, 'connector2 never reported');
+  assert.equal((await s4.hosts()).length, 4, 'agent2 never reported');
 });

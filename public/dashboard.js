@@ -2010,7 +2010,7 @@ const Dash = (() => {
   function mergedTable(items) {
     const cols = items[0].s.table[0];
     if (!items.every(x => x.s.table && x.s.table[0] === cols)) return null;
-    // "### Containers on GOD (12)" -> "### Containers on all hosts"
+    // "### Containers on pve1 (12)" -> "### Containers on all hosts"
     const a0 = items[0].a;
     const names = [hostOf(a0), a0.report && a0.report.host && a0.report.host.node, a0.name].filter(Boolean);
     let head = items[0].s.head;

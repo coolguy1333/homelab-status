@@ -149,7 +149,7 @@ anacron
 class Probe(unittest.TestCase):
     def setUp(self):
         self.hl = load()
-        self.rows, self.tz = self.hl.scan_rows(PROBE_HOST, {"key": "host", "kind": "host", "where": "GOD", "host": "GOD"}, NOW)
+        self.rows, self.tz = self.hl.scan_rows(PROBE_HOST, {"key": "host", "kind": "host", "where": "pve1", "host": "pve1"}, NOW)
         self.by = {r["id"].split("|", 1)[1]: r for r in self.rows}
 
     def test_zone_and_all_rows(self):
@@ -231,7 +231,7 @@ class Probe(unittest.TestCase):
         self.assertIsNone(weird["scheduleText"])
         self.assertEqual(weird["nextRuns"], [])
         self.assertEqual(weird["source"], "/etc/cron.d/weird")
-        self.assertEqual(weird["where"], "GOD")
+        self.assertEqual(weird["where"], "pve1")
 
     def test_cron_folders(self):
         daily = self.by["crondir:/etc/cron.daily"]
@@ -282,7 +282,7 @@ Result=success
 Description=Rotate log files
 == end
 """
-        rows, tz = hl.scan_rows(out, {"key": "ct101", "kind": "guest", "where": "web (101)", "host": "GOD",
+        rows, tz = hl.scan_rows(out, {"key": "ct101", "kind": "guest", "where": "web (101)", "host": "pve1",
                                       "guest": {"vmid": 101, "name": "web"}}, NOW)
         r = rows[0]
         self.assertEqual(r["kind"], "container")
@@ -322,7 +322,7 @@ class GuestScan(unittest.TestCase):
             return 0, guest_out
         cts = [{"vmid": 101, "name": "web", "status": "running"}, {"vmid": 102, "name": "slow", "status": "running"},
                {"vmid": 103, "name": "gone", "status": "running"}, {"vmid": 104, "name": "off", "status": "stopped"}]
-        sc = self.hl.schedule_scan({}, "GOD", cts, vms=[{"vmid": 900}], probe_host=lambda: (0, PROBE_HOST),
+        sc = self.hl.schedule_scan({}, "pve1", cts, vms=[{"vmid": 900}], probe_host=lambda: (0, PROBE_HOST),
                                    probe_guest=probe_guest, now=NOW)
         self.assertEqual(sorted(calls), [101, 102, 103])             # stopped containers and VMs are never read
         self.assertEqual(sc["guestsScanned"], 1)
@@ -357,15 +357,15 @@ class GuestScan(unittest.TestCase):
     def test_switch_off_skips_containers(self):
         self.hl.CFG["schedule_scan_guests"] = False
         calls = []
-        sc = self.hl.schedule_scan({}, "GOD", [{"vmid": 101, "name": "web", "status": "running"}], probe_host=lambda: (0, PROBE_HOST),
+        sc = self.hl.schedule_scan({}, "pve1", [{"vmid": 101, "name": "web", "status": "running"}], probe_host=lambda: (0, PROBE_HOST),
                                    probe_guest=lambda v: calls.append(v) or (0, ""), now=NOW)
         self.assertEqual(calls, [])
         self.assertFalse(sc["guestsOn"])
 
     def test_agent_skips_its_own_hl_timers(self):
         out = "== timers\n-- hl-update.timer hl-update.service\nTimersCalendar={ OnCalendar=*-*-* 04:30:00 ; next_elapse=n/a }\nActiveState=active\n--- hl-update.service\n== end\n"
-        rows, _ = self.hl.scan_rows(out, {"key": "ct200", "kind": "guest", "where": "connector1 (200)", "host": "GOD",
-                                          "guest": {"vmid": 200, "name": "connector1"}, "skipHl": True}, NOW)
+        rows, _ = self.hl.scan_rows(out, {"key": "ct200", "kind": "guest", "where": "agent1 (200)", "host": "pve1",
+                                          "guest": {"vmid": 200, "name": "agent1"}, "skipHl": True}, NOW)
         self.assertEqual(rows, [])
 
 

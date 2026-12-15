@@ -17,7 +17,7 @@ Claude can read everything the dashboard shows through a read-only connector at 
 | **Activity** | Everything the agents did or noticed |
 | **Logs** | Each update run step by step (apt output included) with a live view while it runs, and the agents' own log (search, filter, copy, download) |
 
-How it works: an agent on each Proxmox host (connector1 on GOD, connector2 on HELP) reports to this app every
+How it works: an agent on each Proxmox host (agent1 on pve1, agent2 on pve2) reports to this app every
 5 minutes. It pings and port-checks the internal services and core servers every 20 seconds (as often as the public
 sites are checked), and looks for new services, tunnel hostnames and WebManager sites every 1–2 hours (and right away
 when a guest starts or stops). What disappears is cleaned up on its own: a service that is no longer found shows as
@@ -70,8 +70,8 @@ With the plan off (or never saved), everything works as before. Needs agent 1.25
 server's jobs).
 ## Where it runs
 
-Production runs on two dedicated containers with automatic failover: CT 214 UptimeMonitor (GOD) and
-CT 215 UptimeMonitor2 (HELP). See [deploy/uptime-ha/README.md](deploy/uptime-ha/README.md). They deploy
+Production runs on two dedicated containers with automatic failover: CT 114 status1 (pve1) and
+CT 115 status2 (pve2). See [deploy/uptime-ha/README.md](deploy/uptime-ha/README.md). They deploy
 `main` from GitHub automatically within 5 minutes.
 
 ## Deploy on WebManager (app)
@@ -85,7 +85,7 @@ Add this repository as a source, choose **Deploy as an app**, then set the varia
 | `ADMIN_EMAILS` | **needed to control anything**: the Access users (`you@gmail.com`, or `@example.com` for a domain) who may send agents work, approve updates, run container and server actions and change settings. Empty = everyone Access lets in can view, nobody can control |
 | `ADMIN_PASSWORD` | Long random string (API token for scripts: read-only for agents and servers) |
 | `CONTROL_API_TOKEN` | optional: `1` lets the API token control too, for scripts (off by default; logs a warning when on) |
-| `AGENT_TOKENS` | `connector1:<token>,connector2:<token>`. Each token is in `/home/agent/agent/config.json` on its connector |
+| `AGENT_TOKENS` | `agent1:<token>,agent2:<token>`. Each token is in `/home/agent/agent/config.json` on its connector |
 | `PUBLIC_DASHBOARD` | `false` (default): everything requires signing in |
 | `GITHUB_CI_TOKEN` | optional: fine-grained GitHub token, read-only **Actions**, **Administration** and **Metadata** on all repositories, for the **Local CI** page. Same value on both status containers |
 | `NOTIFY_WEBHOOK_URL` | optional Discord/Slack/ntfy for alerts (agent offline, rollbacks, approvals) |
@@ -93,8 +93,8 @@ Add this repository as a source, choose **Deploy as an app**, then set the varia
 Then point each agent at the site (on each connector, as root):
 
 ```bash
-bash /root/hl-agent-src/install.sh connector1 192.168.1.10 200 04:30 https://status.example.com   # on connector1
-bash /root/hl-agent-src/install.sh connector2 192.168.1.11 203 05:00 https://status.example.com   # on connector2
+bash /root/hl-agent-src/install.sh agent1 192.168.1.10 200 04:30 https://status.example.com   # on agent1
+bash /root/hl-agent-src/install.sh agent2 192.168.1.11 203 05:00 https://status.example.com   # on agent2
 ```
 
 The fourth argument is the nightly update time (`HH:MM`, default `04:00`). Put it **between backups**, not on a
@@ -103,7 +103,7 @@ odd hour (`05:00`). A run that does meet a backup waits for it (`backup_wait_min
 and the Overview shows a warning naming both times. Each host gets its own time so they don't queue on the update
 lease.
 
-You can list several URLs (for example the app on WebManager and on WebManager2). The agent reports to all of them.
+You can list several URLs (for example the app on WebManager and on wm-replica). The agent reports to all of them.
 
 ## Agent (`agent/`)
 

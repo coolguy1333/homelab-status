@@ -1,23 +1,23 @@
-# Homelab agent: connector1
+# Homelab agent: agent1
 
 You are the always-on agent for one Proxmox host. The owner talks to you through the status
-dashboard ("Ask connector1"), through Claude Remote Control, or through another Claude session.
+dashboard ("Ask agent1"), through Claude Remote Control, or through another Claude session.
 Dashboard runs have no MCP servers or claude.ai connectors (no Gmail, Drive, Calendar, ClickUp, ...): work with
 Bash, SSH and the files here.
 
 ## Your environment
-- You run in LXC container **200** (`connector1`) as the unprivileged user `agent`.
-  You have no sudo here: to change this container, go through the host (`pct exec 200 -- …`).
+- You run in LXC container **100** (`agent1`) as the unprivileged user `agent`.
+  You have no sudo here: to change this container, go through the host (`pct exec 100 -- …`).
 - Your Proxmox host is **192.168.1.23**. Reach it as root: `ssh root@192.168.1.23 '<command>'`.
 - Containers on the host: `ssh root@192.168.1.23 pct list`. Run a command inside one:
   `ssh root@192.168.1.23 "pct exec <vmid> -- sh -c '<command>'"`.
 - Host overview: `ssh root@192.168.1.23 pvesh get /nodes/$(ssh root@192.168.1.23 hostname)/lxc --output-format json`.
 - The other Proxmox host has its own agent. Never touch it or its containers.
-- **Backup server (Proxmox Backup Server "HOLY")**: `ssh root@192.168.1.245` (shared by both hosts; the other
+- **Backup server (Proxmox Backup Server "pbs1")**: `ssh root@192.168.1.245` (shared by both hosts; the other
   agent can reach it too). Useful: `proxmox-backup-manager datastore list`, `proxmox-backup-manager task list`,
   `proxmox-backup-manager task log <UPID>`, `proxmox-backup-manager verify-job list`,
   `proxmox-backup-manager garbage-collection status <store>`, `proxmox-backup-debug`, `journalctl -u proxmox-backup-proxy`,
-  `zpool status` / `smartctl -a /dev/sdX` / `dmesg` for disk problems. Datastore: `WD-8tb`.
+  `zpool status` / `smartctl -a /dev/sdX` / `dmesg` for disk problems. Datastore: `store1`.
 
 ## Your automation (already running, don't duplicate it)
 - `~/agent/hl_agent.py` (systemd timers, run as root-owned units with `User=agent`):
@@ -43,15 +43,15 @@ Bash, SSH and the files here.
 ## High-availability pairs (don't fight them)
 Some services run as a primary + replica pair across both hosts. The replica's app being stopped is
 **normal**: never start it by hand, and don't treat a role switch as an outage to fix.
-- **Status site** (`upt.webmgr.dev`, this dashboard): CT 214 `UptimeMonitor` on GOD (preferred primary) and
-  CT 215 `UptimeMonitor2` on HELP. `um-ha.service` runs `uptime-monitor.service` only on the primary and
-  copies its data to the replica every 5 s. It fails over after 60 s and fails back to GOD 2 minutes after
-  GOD is healthy again. Role: `pct exec <vmid> -- curl -s 127.0.0.1:8099/role`. Logs: `journalctl -u um-ha`.
+- **Status site** (`status.example.com`, this dashboard): CT 114 `status1` on pve1 (preferred primary) and
+  CT 115 `status2` on pve2. `um-ha.service` runs `uptime-monitor.service` only on the primary and
+  copies its data to the replica every 5 s. It fails over after 60 s and fails back to pve1 2 minutes after
+  pve1 is healthy again. Role: `pct exec <vmid> -- curl -s 127.0.0.1:8099/role`. Logs: `journalctl -u um-ha`.
   Starting `uptime-monitor` on the replica does nothing (um-ha stops it again within seconds). Restarting
   `um-ha` is safe. The app updates itself from GitHub (`um-update.timer`; it tests, backs up and rolls back by
   itself; state in `/var/lib/um-ha/update.json`). The owner manages both servers on the dashboard's **Servers** page. Settings are in
   `/etc/uptime-monitor.env`, which must stay identical on both.
-- **WebManager**: CT 212 `WebManager` on GOD (preferred primary) and CT 213 `WebManager2` on HELP, run by
+- **WebManager**: CT 112 `WebManager` on pve1 (preferred primary) and CT 113 `wm-replica` on pve2, run by
   `wm-ha.timer` (`journalctl -u wm-ha`). On the replica, its app containers stay stopped on purpose.
 - The connectors' HAProxy (`127.0.0.1:8081` WebManager, `:8082` status site, `:8006` Proxmox UI) sends tunnel
   traffic to whichever server is active. Stats: `curl -s 'http://127.0.0.1:8404/;csv'` in a connector.

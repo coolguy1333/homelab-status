@@ -17,7 +17,7 @@ const freePort = () => new Promise(r => { const s = net.createServer().listen(0,
 const pkce = () => { const verifier = crypto.randomBytes(32).toString('base64url'); return { verifier, challenge: crypto.createHash('sha256').update(verifier).digest('base64url') }; };
 
 // Fake Cloudflare Access: publishes its public key and signs JWTs like the ones Access adds to each request.
-const TEAM = 'https://homelab-test.cloudflareaccess.com';
+const TEAM = 'https://your-team.cloudflareaccess.com';
 const AUD = 'test-aud-tag';
 async function fakeAccess() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -367,7 +367,7 @@ test('secrets never appear in any MCP response', async () => {
   let all = '';
   for (const t of tools) {
     const a = {};
-    if (t.inputSchema.required?.includes('agent')) a.agent = 'connector1';
+    if (t.inputSchema.required?.includes('agent')) a.agent = 'agent1';
     if (t.name === 'get_monitor') a.id = 'm0000';
     if (t.name === 'get_update_run') a.id = 'abc123';
     const res = await rpc(app.base, tokens.access_token, 'tools/call', { name: t.name, arguments: a });

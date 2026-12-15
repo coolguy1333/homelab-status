@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gh-runner-broker: runs Local CI jobs on this runner machine (CT 220) in the order homelab-status gives them.
+"""gh-runner-broker: runs Local CI jobs on this runner machine (CT 120) in the order homelab-status gives them.
 
 homelab-status keeps one queue for every repository (oldest job first, CI_MAX_CONCURRENT at a time, plus "Run now").
 For each job it asks GitHub for a single-use just-in-time runner config. This broker long-polls the site for those
@@ -10,7 +10,7 @@ While the site is reachable it parks the always-on per-repository runners (actio
 are idle, so they don't take jobs out of order. If the site can't be reached for FALLBACK_AFTER seconds it starts
 them all again, so CI keeps working without the scheduler.
 
-Config: /etc/gh-runner-broker.env (root, 0600): SITE_URL=https://upt.webmgr.dev  CI_BROKER_TOKEN=...
+Config: /etc/gh-runner-broker.env (root, 0600): SITE_URL=https://status.example.com  CI_BROKER_TOKEN=...
 Runs as root (systemd gh-runner-broker.service); runners run as the user `runner`.
 """
 import glob

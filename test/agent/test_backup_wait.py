@@ -25,7 +25,7 @@ def load(tmp):
     spec = importlib.util.spec_from_file_location("hl_agent_backup_wait_test", SRC)
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
-    hl.CFG = {"name": "connector1", "host": "192.168.1.23", "site_urls": ["https://example.invalid"], "token": "t",
+    hl.CFG = {"name": "agent1", "host": "192.168.1.23", "site_urls": ["https://example.invalid"], "token": "t",
               "exclude_vmids": [], "self_vmid": 200, "backup_wait_min": 30, "disk_warn_pct": 90}
     hl.DRY = False
     hl.BASE = tmp
@@ -301,7 +301,7 @@ class RunStart(Base):
     def test_run_waits_for_host_backup_first(self):
         host = FakeHost(self.hl, host_busy_until=200)
         self.hl.UPDATE_LOCK = os.path.join(self.tmp.name, ".update.lock")
-        self.hl.node_name = lambda: "GOD"
+        self.hl.node_name = lambda: "pve1"
         self.hl.ssh_json = lambda cmd, timeout=60: [{"vmid": 212, "name": "WebManager", "status": "running"}]
         host_ssh = host.ssh
         host.ssh = lambda cmd, *a, **k: (0, "ostype: debian") if cmd == "pct config 212" else host_ssh(cmd, *a, **k)
@@ -317,7 +317,7 @@ class RunStart(Base):
         self.hl.cmd_update("auto")
         self.assertEqual(len(order), 1)
         self.assertGreaterEqual(order[0][1], 200)
-        self.assertTrue(any("waiting for the backup or restore running on GOD" in m for m in self.msgs()))
+        self.assertTrue(any("waiting for the backup or restore running on pve1" in m for m in self.msgs()))
 
     def test_no_backup_no_wait(self):
         host = FakeHost(self.hl)
@@ -369,7 +369,7 @@ class Overlap(Base):
         ov = self.ov("04:00")
         self.assertEqual(len(ov), 1)
         self.assertEqual((ov[0]["updateTime"], ov[0]["backupAt"], ov[0]["schedule"]), ("04:00", "04:00", "*/2:00"))
-        text = self.hl.overlap_text("GOD", ov, 30)
+        text = self.hl.overlap_text("pve1", ov, 30)
         self.assertIn("04:00", text)
         self.assertIn("*/2:00", text)
         self.assertIn("backup-a3e86d23-5112", text)
