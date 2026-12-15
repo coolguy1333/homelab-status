@@ -15,6 +15,7 @@ Runs as root (systemd gh-runner-broker.service); runners run as the user `runner
 """
 import glob
 import json
+import math
 import os
 import re
 import shutil
@@ -27,7 +28,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 ENV_FILE = "/etc/gh-runner-broker.env"
 CACHE = "/opt/actions-runner"                 # runner release tarballs (gh-runner-add keeps the newest here)
 TEMPLATES = "/home/runner/jit-template"       # one extracted copy per runner version
@@ -36,6 +37,7 @@ RUNNERS = "/home/runner/runners"              # the always-on runners (gh-runner
 IDLE_KILL = 10 * 60                           # a one-shot runner that got no job in this long is stopped
 MAX_JOB = 6 * 3600                            # and none runs longer than this
 FALLBACK_AFTER = 5 * 60                       # site unreachable this long: the always-on runners take jobs again
+LOAD_EVERY = 5                                # seconds between counts of this machine's own busy threads
 PATH_LINE = "/home/runner/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
 
 lock = threading.Lock()
@@ -71,14 +73,63 @@ def post(path, body, timeout):
         return json.loads(r.read().decode() or "{}")
 
 
+def busy_threads(proc="/proc", skip=None):
+    """Threads that are running or waiting to run (R) or in uninterruptible sleep (D), as the kernel's load average
+    counts them, but only this machine's own: in a container /proc lists only the container's processes."""
+    n = 0
+    for path in glob.glob(os.path.join(proc, "[0-9]*", "task", "[0-9]*", "stat")):
+        if skip is not None and os.path.basename(os.path.dirname(path)) == str(skip):
+            continue
+        try:
+            with open(path) as f:
+                stat = f.read()
+        except OSError:                        # the thread ended while we were looking
+            continue
+        end = stat.rfind(")")                  # the command name may itself hold spaces or ")"
+        if end != -1 and stat[end + 2:end + 3] in ("R", "D"):
+            n += 1
+    return n
+
+
+class OwnLoad:
+    """A 1-minute load average of this machine's own threads. In an LXC container os.getloadavg() is the whole host's
+    load, so other guests on the host would hold back CI jobs; this one only counts the runner machine."""
+
+    def __init__(self, count=busy_threads, every=LOAD_EVERY):
+        self.count, self.every, self.decay = count, every, math.exp(-every / 60)
+        self.value = None
+
+    def sample(self):
+        n = self.count()
+        self.value = float(n) if self.value is None else self.value * self.decay + n * (1 - self.decay)
+        return self.value
+
+    def run(self):
+        me = threading.get_native_id()
+        self.count = lambda count=self.count: count(skip=me)    # not the counting thread itself
+        while True:
+            try:
+                self.sample()
+            except Exception as e:             # never let the sampler die quietly: the host's load is the fallback
+                log(f"own load: {e}")
+                self.value = None
+            time.sleep(self.every)
+
+
+own_load = OwnLoad()
+
+
 def machine():
-    """1-minute load, core count and available memory, sent with every claim so the site starts jobs only while
-    there is room."""
+    """1-minute load (this machine's own, or the kernel's if that isn't known yet), core count and available memory,
+    sent with every claim so the site starts jobs only while there is room."""
     out = {"cores": os.cpu_count()}
-    try:
-        out["load1"] = os.getloadavg()[0]
-    except OSError:
-        pass
+    if own_load.value is not None:
+        out["load1"], out["loadScope"] = round(own_load.value, 2), "own"
+    else:
+        try:
+            out["load1"], out["loadScope"] = os.getloadavg()[0], "host"
+        except OSError:
+            pass
     try:
         with open("/proc/meminfo") as f:
             for line in f:
@@ -282,6 +333,7 @@ def clear_leftovers():
 
 def main():
     clear_leftovers()
+    threading.Thread(target=own_load.run, name="own-load", daemon=True).start()
     log(f"gh-runner-broker {VERSION} talking to {SITE}")
     parked = None
     while True:
