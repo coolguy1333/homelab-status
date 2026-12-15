@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.32.5](https://github.com/coolguy1333/homelab-status/compare/v2.32.4...v2.32.5) (2026-12-15)
+
+
+### Bug Fixes
+
+* **ci:** base the room check on the runner machine's own load ([685f068](https://github.com/coolguy1333/homelab-status/commit/685f0682410fb1e6cfd43c8f2349bf864423b435))
+* **ci:** base the room check on the runner machine's own load ([bacde34](https://github.com/coolguy1333/homelab-status/commit/bacde34ea4497905cf486a9ad6b5b1d79a491874))
+
 ## [2.32.4](https://github.com/coolguy1333/homelab-status/compare/v2.32.3...v2.32.4) (2026-12-15)
 
 
