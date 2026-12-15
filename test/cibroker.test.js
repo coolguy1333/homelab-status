@@ -158,6 +158,18 @@ test('the queue waits while the runner machine is loaded or short of memory + sw
   assert.equal(gh.calls.length, 3);
 });
 
+test('the view says whose load the broker sent; unknown scopes are dropped', async () => {
+  const { b } = make([]);
+  await b.claim({ load1: 3, loadScope: 'own', cores: 8, memFreeMb: 4000 }, 0);
+  assert.equal(b.view().machine.loadScope, 'own');
+  await b.claim({ load1: 3, loadScope: 'host', cores: 8, memFreeMb: 4000 }, 0);
+  assert.equal(b.view().machine.loadScope, 'host');
+  await b.claim({ load1: 3, loadScope: '<b>x</b>', cores: 8, memFreeMb: 4000 }, 0);
+  assert.equal(b.view().machine.loadScope, null);
+  await b.claim({ load1: 3, cores: 8, memFreeMb: 4000 }, 0);             // a broker before 1.2.0 sends none
+  assert.equal(b.view().machine.loadScope, null);
+});
+
 test('runners that are starting count toward the load until it shows them', async () => {
   const { b, gh } = make([job(1, 'A', 100), job(2, 'B', 200), job(3, 'C', 300), job(4, 'D', 400)], { max: 16 });
   await b.claim({ load1: 10.5, cores: 8, memFreeMb: 4000 }, 0);     // 10.5, 11.5 start; 12.5 would not
