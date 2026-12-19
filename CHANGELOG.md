@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.33.0](https://github.com/coolguy1333/homelab-status/compare/v2.32.5...v2.33.0) (2026-12-19)
+
+
+### Features
+
+* run homelab CI for repos owned by organizations ([7cadb56](https://github.com/coolguy1333/homelab-status/commit/7cadb56364fb0ff5450c33d7c8b48aef64307780))
+* run homelab ci for repositories owned by organizations ([d024db5](https://github.com/coolguy1333/homelab-status/commit/d024db50cb35299da9fcab131487f02918fd5a92))
+
 ## [2.32.5](https://github.com/coolguy1333/homelab-status/compare/v2.32.4...v2.32.5) (2026-12-15)
 
 
