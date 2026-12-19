@@ -868,7 +868,9 @@ const Dash = (() => {
   // Data from GET api/ci: this server polls GitHub (GITHUB_CI_TOKEN); the browser never talks to GitHub.
   const ciShort = s => (s == null ? '—' : duration(s).split(' ').slice(0, 2).join(' '));
   const ciLink = (url, label) => (typeof url === 'string' && url.startsWith('https://github.com/') ? `<a href="${esc(url)}" target="_blank" rel="noopener">${label}</a>` : label);
-  const ciRepo = r => esc(String(r || '').split('/')[1] || r || '');
+  // A repository's name; owner/name once organizations (GITHUB_CI_ORGS) are listed too, so the owner shows.
+  const ciRepoText = r => (st.ci && (st.ci.orgs || []).length ? String(r || '') : String(r || '').split('/')[1] || r || '');
+  const ciRepo = r => esc(ciRepoText(r));
   const ciKind = k => (k === 'none' ? '<span class="muted">—</span>' : k === 'homelab' ? '<span class="vm-tag ci-kind">homelab</span>' : '<span class="vm-tag ci-kind gh">GitHub-hosted</span>');
   const ciRef = j => (j.pr ? ciLink(`https://github.com/${j.repo}/pull/${j.pr}`, `PR #${esc(j.pr)}`) : esc(j.branch || '—'));
   const ciJob = j => `${ciLink(j.url, `<b>${esc(j.name)}</b>`)}${j.workflow ? ` <span class="muted">· ${esc(j.workflow)}</span>` : ''}`;
@@ -909,7 +911,15 @@ const Dash = (() => {
     if (ci.lastCalls) parts.push(`last check: ${ci.lastCalls.made + ci.lastCalls.notModified} requests, ${ci.lastCalls.notModified} unchanged (free)`);
     parts.push(`${(ci.repos || []).length} repositories`);
     const repoErr = (ci.repos || []).filter(r => r.error || r.runnersError);
-    return `${ci.limitedUntil ? `<div class="card pad att-line warn" role="status">Rate limited by GitHub until ${esc(fmtTime(ci.limitedUntil))} (in ${esc(ciShort((ci.limitedUntil - Date.now()) / 1000))}): showing the last answers.</div>` : ''}
+    // Organizations (GITHUB_CI_ORGS): a token that is missing or refused, in plain words, per organization.
+    const ex = ci.extra || {};
+    const orgLines = (ci.orgs || []).map(o => {
+      const s = (ex.orgs || []).find(x => x.org === o.org) || {};
+      const msgs = [o.error && ['err', o.error], s.error && ['err', `Starting runners: ${s.error}`], !o.error && o.note && ['warn', o.note]].filter(Boolean);
+      return msgs.map(([cls, m]) => `<div class="card pad att-line ${cls}" role="${cls === 'err' ? 'alert' : 'status'}">Organization <b>${esc(o.org)}</b>: ${esc(m)}</div>`).join('');
+    }).join('');
+    if ((ci.orgs || []).length) parts.push(`organizations: ${ci.orgs.map(o => `<b>${esc(o.org)}</b> (${esc(o.repos)})`).join(', ')}`);
+    return `${orgLines}${ci.limitedUntil ? `<div class="card pad att-line warn" role="status">Rate limited by GitHub until ${esc(fmtTime(ci.limitedUntil))} (in ${esc(ciShort((ci.limitedUntil - Date.now()) / 1000))}): showing the last answers.</div>` : ''}
       ${ci.error && !ci.limitedUntil ? `<div class="card pad att-line err" role="alert">${esc(ci.error)}</div>` : ''}
       <div class="card pad"><div class="meta">${parts.map(p => `<span>${p}</span>`).join('')}</div>
       ${repoErr.length ? details('ci:repoerr', `${repoErr.length} repositor${repoErr.length === 1 ? 'y' : 'ies'} with problems`, `<table class="mini"><tbody>${repoErr.map(r => `<tr><td>${ciLink(r.url, ciRepo(r.repo))}</td><td class="pct-warn">${esc(r.error || r.runnersError)}</td></tr>`).join('')}</tbody></table>`) : ''}</div>`;
@@ -984,7 +994,7 @@ const Dash = (() => {
       seenRepo[j.repo] = (seenRepo[j.repo] || 0) + 1;
       const covered = j.kind === 'homelab' && seenRepo[j.repo] <= startingFor(j.repo);
       const btn = j.kind !== 'homelab' || j.fromFork ? '' : covered ? '<span class="muted">starting…</span>'
-        : canRun ? `<button class="btn small primary" data-ci-run="${esc(j.id)}" data-name="${esc(j.name)}" title="Start a runner for ${esc(j.repo.split('/')[1])} now, ahead of the queue and past the limit">▶ Run now</button>` : '';
+        : canRun ? `<button class="btn small primary" data-ci-run="${esc(j.id)}" data-name="${esc(j.name)}" title="Start a runner for ${esc(ciRepoText(j.repo))} now, ahead of the queue and past the limit">▶ Run now</button>` : '';
       return `<tr><td>${ciRepo(j.repo)}</td><td class="wrap">${ciJob(j)}</td><td>${ciRef(j)}</td><td>${ciKind(j.kind)}${j.status !== 'queued' ? ` <span class="muted">${esc(j.status)}</span>` : ''}</td>
       <td class="num"><span class="${j.waitSec > 600 ? 'pct-warn' : ''}">${esc(ciShort(j.createdAt ? (Date.now() - j.createdAt) / 1000 : j.waitSec))}</span></td><td class="row-actions">${btn}</td></tr>`;
     }).join('');
@@ -1012,7 +1022,7 @@ const Dash = (() => {
         nQ && `<span class="pct-warn">${nQ} queued</span>`, aoOff && `<span class="pct-bad">${aoOff} offline</span>`].filter(Boolean).join(' · ')
         || '<span class="pct-info">waiting for jobs</span>';
       const jobs = act.filter(h => h.job || h.ran).map(h => esc((h.ran || h.job).name)).join(', ');
-      const summary = `<span class="ci-repo-sum">${dot(nRun || nStart ? 'up' : aoOff ? 'down' : 'waiting')}<b>${esc(repo.replace(/^[^/]+\//, ''))}</b>${info.private ? ' <span class="vm-tag ci-kind gh">private</span>' : ''}
+      const summary = `<span class="ci-repo-sum">${dot(nRun || nStart ? 'up' : aoOff ? 'down' : 'waiting')}<b>${ciRepo(repo)}</b>${info.private ? ' <span class="vm-tag ci-kind gh">private</span>' : ''}
         ${parts}${jobs ? ` <span class="muted">· ${jobs}</span>` : ''}${last ? ` <span class="muted">· last job</span> ${ciConclusion(last.conclusion)} <span class="muted">${esc(ago(last.completedAt))}</span>` : ''}</span>`;
       const body = `<div class="table-wrap">${hs.length ? `<table class="ctable ct-ci"><thead><tr><th>State</th><th>Runner</th><th>Repository</th><th>Job</th><th>Why</th><th>Result</th><th>Started</th></tr></thead>
         <tbody>${hs.slice(0, 10).map(exRow).join('')}</tbody></table>` : '<p class="muted small-note">No runners scheduled here recently. One starts up when a job is queued.</p>'}

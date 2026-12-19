@@ -10,7 +10,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const fx = require('./fixtures');
 
-const { LocalCI, computeStats, runnerKind, MAX_HISTORY_FETCHES } = require('../lib/ci');
+const { LocalCI, ciOrgsFromEnv, computeStats, runnerKind, MAX_HISTORY_FETCHES } = require('../lib/ci');
 const { createTools } = require('../lib/mcp');
 
 const TOKEN = 'github_pat_SECRET_ci_token_0123456789abcdefABCDEF';
@@ -68,7 +68,7 @@ function fakeGitHub(answers, { remaining = 4999, reset = T0 / 1000 + 3600, overr
     const key = u.pathname;
     calls.push({ path: key, query: u.search, auth: opts.headers.Authorization, inm: opts.headers['If-None-Match'] || null });
     const rate = { 'x-ratelimit-limit': '5000', 'x-ratelimit-remaining': String(remaining), 'x-ratelimit-reset': String(reset) };
-    if (override) { const r = override(key, opts, rate); if (r) return r; }
+    if (override) { const r = override(key, opts, rate, u); if (r) return r; }
     if (!(key in answers)) return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404, headers: rate });
     const body = JSON.stringify(answers[key]);
     const etag = `W/"${require('crypto').createHash('sha1').update(body).digest('hex')}"`;
@@ -82,7 +82,7 @@ function makeCi(opts = {}) {
   const dir = opts.dir || fx.tmpDir('hs-ci-');
   const time = { now: opts.now || T0 };
   const fake = fakeGitHub(opts.answers || gh(time.now), opts.fake || {});
-  const ci = new LocalCI(dir, { token: 'token' in opts ? opts.token : TOKEN, fetch: fake.fetch, clock: () => time.now, apiUrl: 'https://api.github.test' });
+  const ci = new LocalCI(dir, { token: 'token' in opts ? opts.token : TOKEN, orgs: opts.orgs, fetch: fake.fetch, clock: () => time.now, apiUrl: 'https://api.github.test' });
   return { ci, dir, time, ...fake };
 }
 
@@ -532,4 +532,185 @@ test('progress of a running job: from its usual time, else its steps; never 100 
   assert.equal(fresh.pct, 25);
   assert.equal(jobProgress({ ...run, status: 'queued' }, [], now), null);
   assert.equal(jobProgress({ ...run, stepsTotal: undefined }, [], now), null);
+});
+
+// ------------------------------------------------------------ organizations (GITHUB_CI_ORGS)
+const ORG_TOKEN = 'github_pat_SECRET_org_token_9876543210zyxwvuZYXWVU';
+const ORG = 'club-org';
+
+test('GITHUB_CI_ORGS: one read and one admin setting per organization, falling back to the account\'s own tokens', () => {
+  const { orgs, skipped } = ciOrgsFromEnv({
+    GITHUB_CI_ORGS: ' club-org, Second.Org?, OtherOrg ,club-org,', GITHUB_CI_TOKEN: 'user-read', GITHUB_CI_ADMIN_TOKEN: 'user-admin',
+    GITHUB_CI_ORG_TOKEN_CLUB_ORG: 'org-read', GITHUB_CI_ORG_ADMIN_TOKEN_OTHERORG: 'other-admin',
+  });
+  assert.deepEqual(skipped, ['Second.Org?', 'club-org']);
+  assert.deepEqual(orgs.map(o => [o.login, o.tokenName, o.adminName]), [
+    ['club-org', 'GITHUB_CI_ORG_TOKEN_CLUB_ORG', 'GITHUB_CI_ORG_ADMIN_TOKEN_CLUB_ORG'],
+    ['OtherOrg', 'GITHUB_CI_ORG_TOKEN_OTHERORG', 'GITHUB_CI_ORG_ADMIN_TOKEN_OTHERORG']]);
+  assert.deepEqual(orgs.map(o => [o.token, o.tokenSetting, o.tokenFallback, o.adminToken, o.adminSetting, o.adminFallback]), [
+    ['org-read', 'GITHUB_CI_ORG_TOKEN_CLUB_ORG', false, 'user-admin', 'GITHUB_CI_ADMIN_TOKEN', true],
+    ['user-read', 'GITHUB_CI_TOKEN', true, 'other-admin', 'GITHUB_CI_ORG_ADMIN_TOKEN_OTHERORG', false]]);
+  assert.deepEqual(ciOrgsFromEnv({}), { orgs: [], skipped: [] });
+  assert.deepEqual(ciOrgsFromEnv({ GITHUB_CI_ORGS: ' , ' }).orgs, []);
+});
+
+// The account's fixtures plus an organization with 101 repositories (two pages) and a queued job older than the
+// account's, so the queue (oldest first across owners) starts with it.
+function ghWithOrg(now = T0) {
+  const answers = gh(now);
+  const repo = n => ({ name: n, full_name: `${ORG}/${n}`, private: n === 'club-site', archived: n === 'club-old', html_url: `https://github.com/${ORG}/${n}` });
+  const names = ['club-site', 'club-old', ...Array.from({ length: 99 }, (_, i) => `r${String(i).padStart(3, '0')}`)];
+  answers[`/orgs/${ORG}/repos`] = { pages: [names.slice(0, 100).map(repo), names.slice(100).map(repo)] };
+  answers[`/repos/${ORG}/club-site/actions/runners`] = { total_count: 0, runners: [] };
+  answers[`/repos/${ORG}/club-site/actions/runs`] = { total_count: 1, workflow_runs: [{
+    id: 500, name: 'CI', display_title: 'club commit', head_branch: 'main', event: 'push', run_attempt: 1, pull_requests: [],
+    status: 'queued', conclusion: null, created_at: iso(now - 30 * MIN), updated_at: iso(now - 30 * MIN), html_url: `https://github.com/${ORG}/club-site/actions/runs/500` }] };
+  answers[`/repos/${ORG}/club-site/actions/runs/500/jobs`] = { total_count: 1, jobs: [{
+    id: 5000, run_id: 500, run_attempt: 1, workflow_name: 'CI', name: 'club test', head_branch: 'main', status: 'queued', conclusion: null,
+    created_at: iso(now - 30 * MIN), started_at: null, completed_at: null, runner_name: null, runner_group_name: null, labels: ['self-hosted', 'homelab'],
+    html_url: `https://github.com/${ORG}/club-site/actions/runs/500/job/5000` }] };
+  for (const n of names.slice(2)) {
+    answers[`/repos/${ORG}/${n}/actions/runners`] = { total_count: 0, runners: [] };
+    answers[`/repos/${ORG}/${n}/actions/runs`] = { total_count: 0, workflow_runs: [] };
+  }
+  // /orgs/{org}/repos?page=N: the fake answers by path, so pages are picked here.
+  const pages = (key, opts, rate, u) => {
+    if (key !== `/orgs/${ORG}/repos`) return null;
+    const page = Number(u.searchParams.get('page')) || 1;
+    return new Response(JSON.stringify(answers[key].pages[page - 1] || []), { status: 200, headers: { 'Content-Type': 'application/json', ...rate } });
+  };
+  return { answers, pages };
+}
+const orgOpts = (extra = {}) => ciOrgsFromEnv({ GITHUB_CI_ORGS: ORG, GITHUB_CI_TOKEN: TOKEN, GITHUB_CI_ORG_TOKEN_CLUB_ORG: ORG_TOKEN, ...extra }).orgs;
+
+test('organizations: their repositories are listed (all pages) and polled with their own token, next to the account\'s', async () => {
+  const { answers, pages } = ghWithOrg();
+  const { ci, calls } = makeCi({ answers, orgs: orgOpts(), fake: { override: pages } });
+  await ci.poll();
+  const v = ci.view();
+  assert.equal(v.error, null);
+  const repos = v.repos.map(r => r.repo);
+  assert.ok(repos.includes(`${OWNER}/site`) && repos.includes(`${OWNER}/secret-app`), 'the account\'s own repositories are still there');
+  assert.ok(repos.includes(`${ORG}/club-site`) && repos.includes(`${ORG}/r098`), 'both pages of the organization');
+  assert.ok(!repos.includes(`${ORG}/club-old`), 'archived organization repository skipped');
+  assert.equal(repos.filter(r => r.startsWith(`${ORG}/`)).length, 100);
+  assert.deepEqual(calls.filter(c => c.path === `/orgs/${ORG}/repos`).map(c => new URLSearchParams(c.query).get('page')), ['1', '2']);
+  // Every call for the organization carries its token; every other call the account's.
+  for (const c of calls) {
+    const forOrg = c.path.startsWith(`/orgs/${ORG}/`) || c.path.startsWith(`/repos/${ORG}/`);
+    assert.equal(c.auth, `Bearer ${forOrg ? ORG_TOKEN : TOKEN}`, c.path);
+  }
+  // One queue, oldest first across owners, with the owner in each entry.
+  assert.deepEqual(v.queue.map(j => [j.repo, j.id]), [[`${ORG}/club-site`, 5000], [`${OWNER}/site`, 1010]]);
+  assert.equal(v.repos.find(r => r.repo === `${ORG}/club-site`).owner, ORG);
+  assert.deepEqual(v.orgs, [{ org: ORG, tokenSetting: 'GITHUB_CI_ORG_TOKEN_CLUB_ORG', ownSetting: 'GITHUB_CI_ORG_TOKEN_CLUB_ORG', fallback: false, repos: 100, error: null, note: null, listedAt: T0 }]);
+  const saved = fs.readFileSync(path.join(ci.file), 'utf8');
+  assert.ok(!saved.includes(ORG_TOKEN) && !saved.includes(TOKEN) && !JSON.stringify(v).includes(ORG_TOKEN));
+});
+
+test('organizations: without its own token GITHUB_CI_TOKEN stands in, and the page says what that means', async () => {
+  const { answers, pages } = ghWithOrg();
+  const { ci, calls } = makeCi({ answers, orgs: ciOrgsFromEnv({ GITHUB_CI_ORGS: ORG, GITHUB_CI_TOKEN: TOKEN }).orgs, fake: { override: pages } });
+  await ci.poll();
+  const o = ci.view().orgs[0];
+  assert.equal(o.fallback, true);
+  assert.equal(o.tokenSetting, 'GITHUB_CI_TOKEN');
+  assert.match(o.note, /GITHUB_CI_ORG_TOKEN_CLUB_ORG is not set: using GITHUB_CI_TOKEN for club-org, which may see only its public repositories/);
+  assert.ok(calls.every(c => c.auth === `Bearer ${TOKEN}`));
+});
+
+test('organizations: a refused token is reported in plain words for that organization; the account\'s repositories still work', async () => {
+  const { answers, pages } = ghWithOrg();
+  const refuse = (key, opts, rate, u) => (opts.headers.Authorization === `Bearer ${ORG_TOKEN}` ? new Response('{"message":"Bad credentials"}', { status: 401, headers: rate }) : pages(key, opts, rate, u));
+  const { ci, calls } = makeCi({ answers, orgs: orgOpts(), fake: { override: refuse } });
+  await ci.poll();
+  const v = ci.view();
+  assert.equal(v.error, null, 'no poll-wide error');
+  assert.deepEqual(v.repos.map(r => r.repo), [`${OWNER}/site`, `${OWNER}/secret-app`]);
+  assert.equal(v.repos[0].error, null);
+  assert.deepEqual(v.queue.map(j => j.id), [1010]);
+  assert.match(v.orgs[0].error, /^GitHub rejected GITHUB_CI_ORG_TOKEN_CLUB_ORG for club-org \(HTTP 401\) - set GITHUB_CI_ORG_TOKEN_CLUB_ORG to a fine-grained token with resource owner club-org/);
+  assert.equal(calls.filter(c => c.auth === `Bearer ${ORG_TOKEN}`).length, 1, 'asked once, not for every repository');
+  // A wrong organization name (404) with its own token, and a fallback that can't see it.
+  const nf = (key, opts, rate, u) => (key.startsWith('/orgs/') ? new Response('{"message":"Not Found"}', { status: 404, headers: rate }) : pages(key, opts, rate, u));
+  const a = makeCi({ answers, orgs: orgOpts(), fake: { override: nf } });
+  await a.ci.poll();
+  assert.match(a.ci.view().orgs[0].error, /GitHub refused to list club-org's repositories with GITHUB_CI_ORG_TOKEN_CLUB_ORG \(HTTP 404; is the organization name right\?\)/);
+  assert.equal(a.ci.view().repos.length, 2);
+  const b = makeCi({ answers, orgs: ciOrgsFromEnv({ GITHUB_CI_ORGS: ORG, GITHUB_CI_TOKEN: TOKEN }).orgs, fake: { override: nf } });
+  await b.ci.poll();
+  assert.match(b.ci.view().orgs[0].error, /GITHUB_CI_ORG_TOKEN_CLUB_ORG is not set, and GITHUB_CI_TOKEN can't list club-org's repositories \(HTTP 404\)/);
+  // Runners an organization's token can't list are named after its setting.
+  const noRunners = (key, opts, rate, u) => (key.startsWith(`/repos/${ORG}/`) && key.endsWith('/runners') ? new Response('{"message":"Resource not accessible"}', { status: 403, headers: rate }) : pages(key, opts, rate, u));
+  const c = makeCi({ answers, orgs: orgOpts(), fake: { override: noRunners } });
+  await c.ci.poll();
+  assert.match(c.ci.view().repos.find(r => r.repo === `${ORG}/club-site`).runnersError, /GITHUB_CI_ORG_TOKEN_CLUB_ORG needs "Administration: Read-only" on club-org's repositories/);
+  assert.match(c.ci.view().repos.find(r => r.repo === `${OWNER}/site`).runnersError || '', /^$/);
+});
+
+test('organizations unset: nothing changes (no organization calls, no orgs, the same requests and answers)', async () => {
+  const plain = makeCi();
+  await plain.ci.poll();
+  const withEmpty = makeCi({ orgs: ciOrgsFromEnv({ GITHUB_CI_ORGS: '', GITHUB_CI_TOKEN: TOKEN }).orgs });
+  await withEmpty.ci.poll();
+  assert.ok(!withEmpty.calls.some(c => c.path.startsWith('/orgs/')));
+  assert.deepEqual(withEmpty.calls.map(c => c.path + c.query), plain.calls.map(c => c.path + c.query));
+  assert.deepEqual(withEmpty.ci.view().orgs, []);
+  assert.deepEqual(JSON.parse(JSON.stringify(withEmpty.ci.view())), JSON.parse(JSON.stringify(plain.ci.view())));
+  const tools = createTools({ store: { monitors: [], settings: {} }, infra: null, webmanager: null, ci: withEmpty.ci, version: 'x' });
+  const out = await tools.find(x => x.name === 'get_local_ci').run({});
+  assert.ok(!('organizations' in out));
+  const html = dashboardCi(JSON.parse(JSON.stringify(withEmpty.ci.view())), []);
+  assert.ok(html.includes('<b>site</b>') && !html.includes(`<b>${OWNER}/site</b>`), 'names without the owner, as before');
+  assert.ok(!html.includes('Organization'));
+});
+
+test('organizations in get_local_ci and on the page: owner/name everywhere, and a refused token in plain words', async () => {
+  const { answers, pages } = ghWithOrg();
+  const { ci } = makeCi({ answers, orgs: orgOpts(), fake: { override: pages } });
+  await ci.poll();
+  const broker = { view: () => ({ enabled: true, max: 16, running: 0, starting: 0, helpers: [], orgs: [{ org: ORG, tokenSetting: 'GITHUB_CI_ADMIN_TOKEN', ownSetting: 'GITHUB_CI_ORG_ADMIN_TOKEN_CLUB_ORG', fallback: true, error: 'GITHUB_CI_ORG_ADMIN_TOKEN_CLUB_ORG is not set, and GitHub refused GITHUB_CI_ADMIN_TOKEN for club-org (HTTP 403)', errorAt: T0 }] }) };
+  const tools = createTools({ store: { monitors: [], settings: {} }, infra: null, webmanager: null, ci, ciBroker: broker, version: 'x' });
+  const run = a => tools.find(x => x.name === 'get_local_ci').run(a);
+  const out = await run({});
+  assert.deepEqual(out.queue.map(j => j.repo), [`${ORG}/club-site`, `${OWNER}/site`]);
+  assert.equal(out.organizations[0].org, ORG);
+  assert.equal(out.organizations[0].repositories, 100);
+  assert.equal(out.organizations[0].read_token, 'GITHUB_CI_ORG_TOKEN_CLUB_ORG');
+  assert.equal(out.organizations[0].runner_token, 'GITHUB_CI_ADMIN_TOKEN');
+  assert.match(out.organizations[0].runner_error, /GITHUB_CI_ORG_ADMIN_TOKEN_CLUB_ORG is not set/);
+  assert.equal((await run({ repo: `${ORG}/club-site` })).queue.length, 1);
+  await assert.rejects(run({ repo: 'nope' }), new RegExp(`Unknown repository "nope"\\. Repositories: .*${ORG}/club-site`));
+  assert.ok(!JSON.stringify(out).includes(ORG_TOKEN) && !JSON.stringify(out).includes(TOKEN));
+
+  const view = JSON.parse(JSON.stringify(ci.view()));
+  view.extra = broker.view();
+  view.orgs[0].error = 'GitHub rejected GITHUB_CI_ORG_TOKEN_CLUB_ORG for club-org (HTTP 401) - set it <again>';
+  const html = dashboardCi(view, []);
+  assert.ok(html.includes(`<b>${ORG}/club-site</b>`) && html.includes(`<b>${OWNER}/site</b>`), 'owner/name in the repository list');
+  assert.ok(html.includes(`<td>${ORG}/club-site</td>`), 'owner/name in the queue');
+  assert.match(html, /Organization <b>club-org<\/b>: GitHub rejected GITHUB_CI_ORG_TOKEN_CLUB_ORG for club-org \(HTTP 401\) - set it &lt;again&gt;/);
+  assert.match(html, /Organization <b>club-org<\/b>: Starting runners: GITHUB_CI_ORG_ADMIN_TOKEN_CLUB_ORG is not set/);
+  assert.match(html, /organizations: <b>club-org<\/b> \(100\)/);
+});
+
+test('organizations: a token revoked between listings stops that organization after one refusal, not the poll', async () => {
+  const { answers, pages } = ghWithOrg();
+  let revoked = false;
+  const override = (key, opts, rate, u) => (revoked && opts.headers.Authorization === `Bearer ${ORG_TOKEN}` ? new Response('{"message":"Bad credentials"}', { status: 401, headers: rate }) : pages(key, opts, rate, u));
+  const { ci, calls, time } = makeCi({ answers, orgs: orgOpts(), fake: { override } });
+  await ci.poll();
+  revoked = true;
+  const before = calls.length;
+  time.now += 2 * MIN;
+  await ci.poll();
+  const v = ci.view();
+  assert.equal(v.error, null);
+  // At most one refused call per poll worker (4 run at once), then the organization waits for its next listing.
+  assert.ok(calls.slice(before).filter(c => c.auth === `Bearer ${ORG_TOKEN}`).length <= 4, 'the organization stops asking');
+  assert.match(v.orgs[0].error, /GitHub rejected GITHUB_CI_ORG_TOKEN_CLUB_ORG for club-org \(HTTP 401\)/);
+  assert.match(v.repos.find(r => r.repo === `${ORG}/club-site`).error, /GitHub rejected GITHUB_CI_ORG_TOKEN_CLUB_ORG for club-org \(HTTP 401\)/);
+  assert.equal(v.repos.find(r => r.repo === `${OWNER}/site`).error, null);
+  assert.ok(v.queue.some(j => j.repo === `${OWNER}/site`));
+  assert.ok(!v.queue.some(j => j.repo.startsWith(`${ORG}/`)), 'its old queue entries are not kept (no runners started for them)');
 });
