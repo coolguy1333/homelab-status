@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.27.2"
+VERSION = "1.27.1"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -2380,8 +2380,7 @@ IGNORE_PROCS = {"tailscaled", "kdeconnectd"}
 # primary, so its port moves on every failover. It is left out of discovery and update health checks (the
 # public monitor for the site and um-ha's own :8099 cover it); otherwise a failover would look like a dead
 # service, and a failover during a nightly update would look like a broken update and trigger a rollback.
-UMHA_PROBE = ("if test -f /etc/um-ha.conf; then echo UMHA-APP-PORT $(sed -n 's/^APP_PORT=//p' /etc/um-ha.conf); "
-              "elif test -f /etc/mhs-today/peer; then echo UMHA-APP-PORT $(sed -n 's/^PORT=//p' /etc/mhs-today/env); fi")
+UMHA_PROBE = "if test -f /etc/um-ha.conf; then echo UMHA-APP-PORT $(sed -n 's/^APP_PORT=//p' /etc/um-ha.conf); fi"
 
 
 def umha_app_port(out):
