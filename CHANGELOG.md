@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.33.1](https://github.com/coolguy1333/homelab-status/compare/v2.33.0...v2.33.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **agent:** ignore the MHS Today standby port in update health checks ([5d3e79e](https://github.com/coolguy1333/homelab-status/commit/5d3e79e82c61e11bff4eeae9a5e713c4b6f82d0c))
+* **agent:** ignore the MHS Today standby port in update health checks ([fa4eee7](https://github.com/coolguy1333/homelab-status/commit/fa4eee7a6ef2cda02cb6814ad1b6e5a5c09a20f7))
+
 ## [2.33.0](https://github.com/coolguy1333/homelab-status/compare/v2.32.5...v2.33.0) (2026-12-19)
 
 
