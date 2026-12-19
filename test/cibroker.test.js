@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fx = require('./fixtures');
 const { CIBroker } = require('../lib/cibroker');
+const { ciOrgsFromEnv } = require('../lib/ci');
 
 const ADMIN = 'github_pat_admin_secret';
 const BROKER = 'broker-secret';
@@ -12,17 +13,19 @@ const BROKER = 'broker-secret';
 function fakeCi(queue, runners = []) {
   const ci = { enabled: true, polls: 0, q: queue, r: runners, polledAt: 1000, runnersError: null };
   // Like the real view: every repository is listed, whether or not it has jobs right now.
-  const repos = () => ['A', 'B', 'C', 'D'].map(x => ({ repo: `o/${x}`, listedAt: ci.polledAt, runnersError: ci.runnersError }));
+  const repos = () => [...['A', 'B', 'C', 'D'].map(x => `o/${x}`), 'club-org/X', 'club-org/Y'].map(repo => ({ repo, listedAt: ci.polledAt, runnersError: ci.runnersError }));
   ci.view = () => ({ queue: ci.q, runners: ci.r, polledAt: ci.polledAt, repos: repos() });
   ci.pollSoon = async () => { ci.polls++; };
   return ci;
 }
 
-function fakeGitHub() {
+function fakeGitHub(refuse = null) {
   const calls = [];
   let n = 0;
   const fetch = async (url, opts) => {
     calls.push({ url, method: opts.method, auth: opts.headers.Authorization, body: opts.body ? JSON.parse(opts.body) : null });
+    const no = refuse && refuse(url, opts);
+    if (no) return { ok: false, status: no, json: async () => ({ message: 'Resource not accessible by personal access token' }) };
     if (opts.method === 'DELETE') return { ok: true, status: 204, json: async () => { throw new Error('empty'); } };
     n++;
     return { ok: true, status: 201, json: async () => ({ runner: { id: 500 + n }, encoded_jit_config: `JITCONFIG-${n}` }) };
@@ -34,9 +37,9 @@ const job = (id, repo, createdAt, extra = {}) => ({ id, repo: `o/${repo}`, name:
 
 function make(queue, opts = {}) {
   const ci = fakeCi(queue, opts.runners);
-  const gh = fakeGitHub();
+  const gh = fakeGitHub(opts.refuse);
   let now = opts.now || 100000;
-  const b = new CIBroker(fx.tmpDir('hs-cib-'), { ci, adminToken: ADMIN, brokerToken: BROKER, maxConcurrent: opts.max ?? 2, fetch: gh.fetch, clock: () => now });
+  const b = new CIBroker(fx.tmpDir('hs-cib-'), { ci, adminToken: ADMIN, orgs: opts.orgs, brokerToken: BROKER, maxConcurrent: opts.max ?? 2, fetch: gh.fetch, clock: () => now });
   return { b, ci, gh, tick: ms => { now += ms; } };
 }
 
@@ -218,4 +221,58 @@ test('review fixes: a running runner gone from two later runner lists ends witho
   assert.equal(b.active().length, 1);
   tick(60e3); ci.polledAt = 2 * 10 ** 6; await b.tick();
   assert.equal(b.active().length, 0);
+});
+
+// ------------------------------------------------------------ organizations (GITHUB_CI_ORGS)
+const ORG_ADMIN = 'github_pat_org_admin_secret';
+const orgJob = (id, repo, createdAt, extra = {}) => ({ ...job(id, repo, createdAt, extra), repo: `club-org/${repo}` });
+const orgs = (env = { GITHUB_CI_ORG_ADMIN_TOKEN_CLUB_ORG: ORG_ADMIN }) => ciOrgsFromEnv({ GITHUB_CI_ORGS: 'club-org', GITHUB_CI_TOKEN: 'read', GITHUB_CI_ADMIN_TOKEN: ADMIN, ...env }).orgs;
+
+test('organizations: a runner for an organization\'s repository is requested with that organization\'s admin token', async () => {
+  const { b, gh } = make([orgJob(1, 'X', 100), job(2, 'A', 200)], { max: 5, orgs: orgs() });
+  await b.tick();
+  const posts = gh.calls.filter(c => c.method === 'POST');
+  assert.deepEqual(posts.map(c => [c.url.replace(/^.*\/repos\//, ''), c.auth]), [
+    ['club-org/X/actions/runners/generate-jitconfig', `Bearer ${ORG_ADMIN}`],
+    ['o/A/actions/runners/generate-jitconfig', `Bearer ${ADMIN}`]]);
+  assert.equal(posts[0].body.runner_group_id, 1);
+  // Its registration is removed with the same token.
+  const [h] = (await b.claim({}, 0)).helpers;
+  b.report({ id: h.id, state: 'idle' });
+  await b.tick();
+  const del = gh.calls.find(c => c.method === 'DELETE');
+  assert.match(del.url, /\/repos\/club-org\/X\/actions\/runners\/\d+$/);
+  assert.equal(del.auth, `Bearer ${ORG_ADMIN}`);
+  const v = JSON.stringify(b.view());
+  assert.ok(!v.includes(ORG_ADMIN) && !v.includes(ADMIN));
+  assert.deepEqual(b.view().orgs, [{ org: 'club-org', tokenSetting: 'GITHUB_CI_ORG_ADMIN_TOKEN_CLUB_ORG', ownSetting: 'GITHUB_CI_ORG_ADMIN_TOKEN_CLUB_ORG', fallback: false, error: null, errorAt: null }]);
+});
+
+test('organizations: without its own admin token GITHUB_CI_ADMIN_TOKEN is used; a refusal is said in plain words and the queue goes on', async () => {
+  const refuse = url => (url.includes('/repos/club-org/') ? 403 : null);
+  const { b, gh, tick } = make([orgJob(1, 'X', 100), orgJob(2, 'X', 150), job(3, 'A', 200)], { max: 5, orgs: orgs({}), refuse });
+  await b.tick();
+  const posts = gh.calls.filter(c => c.method === 'POST');
+  assert.deepEqual(posts.map(c => [c.url.replace(/^.*\/repos\//, '').split('/actions')[0], c.auth]), [['club-org/X', `Bearer ${ADMIN}`], ['o/A', `Bearer ${ADMIN}`]],
+    'refused once for X (its second job waits too), and the account\'s job still started');
+  const o = b.view().orgs[0];
+  assert.equal(o.fallback, true);
+  assert.equal(o.tokenSetting, 'GITHUB_CI_ADMIN_TOKEN');
+  assert.match(o.error, /^GITHUB_CI_ORG_ADMIN_TOKEN_CLUB_ORG is not set, and GitHub refused GITHUB_CI_ADMIN_TOKEN for club-org \(HTTP 403/);
+  assert.match(o.error, /set GITHUB_CI_ORG_ADMIN_TOKEN_CLUB_ORG to a fine-grained token with resource owner club-org and "Administration: Read and write"/);
+  await b.tick();
+  assert.equal(gh.calls.filter(c => c.method === 'POST').length, 2, 'backs off before asking again');
+  tick(31e3);
+  await b.tick();
+  assert.equal(gh.calls.filter(c => c.method === 'POST' && c.url.includes('club-org')).length, 2, 'asks again after the back-off');
+  // Run now on a refused organization job: a plain error, never a 401 (that would look like the page's own sign-in).
+  const r401 = make([orgJob(1, 'Y', 100)], { max: 5, orgs: orgs(), refuse: url => (url.includes('/repos/club-org/') ? 401 : null) });
+  await assert.rejects(r401.b.promote(1, 'me'), err => err.status === 502 && /GitHub rejected GITHUB_CI_ORG_ADMIN_TOKEN_CLUB_ORG for club-org \(HTTP 401\)/.test(err.message));
+});
+
+test('organizations unset: the account\'s admin token for everything, a failed start still holds the queue, no orgs in the view', async () => {
+  const { b, gh } = make([job(1, 'A', 100), job(2, 'B', 200)], { max: 5, orgs: ciOrgsFromEnv({ GITHUB_CI_ADMIN_TOKEN: ADMIN }).orgs, refuse: url => (url.includes('/o/A/') ? 403 : null) });
+  await b.tick();
+  assert.deepEqual(gh.calls.map(c => c.auth), [`Bearer ${ADMIN}`], 'stops at the first failure, as before');
+  assert.deepEqual(b.view().orgs, []);
 });

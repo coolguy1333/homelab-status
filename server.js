@@ -30,7 +30,7 @@ const { Connector } = require('./lib/connector');
 const { createTools } = require('./lib/mcp');
 const { WebManagerFeed, monitorMatches } = require('./lib/webmanager');
 const { CIBroker } = require('./lib/cibroker');
-const { LocalCI } = require('./lib/ci');
+const { LocalCI, ciOrgsFromEnv } = require('./lib/ci');
 const { buildSchedule, noteHistory, everyText } = require('./lib/schedule');
 
 const truthy = v => /^(1|true|yes|on)$/i.test(String(v || '').trim());
@@ -142,8 +142,13 @@ const webmanager = new WebManagerFeed(DATA_DIR, {
   },
 });
 // Local CI: GitHub Actions runners, queue, recent jobs and stats (GITHUB_CI_TOKEN; unset = idle, the page says so).
+// GITHUB_CI_ORGS adds organizations' repositories, each with its own tokens (GITHUB_CI_ORG_TOKEN_<ORG>,
+// GITHUB_CI_ORG_ADMIN_TOKEN_<ORG>; see lib/ci.js).
+const ciOrgs = ciOrgsFromEnv(process.env);
+if (ciOrgs.skipped.length) console.warn(`[ci] GITHUB_CI_ORGS: left out ${ciOrgs.skipped.map(x => `"${x}"`).join(', ')} (not a GitHub organization name, repeated, or more than 20)`);
 const ci = new LocalCI(DATA_DIR, {
   token: process.env.GITHUB_CI_TOKEN,
+  orgs: ciOrgs.orgs,
   pollMs: process.env.GITHUB_CI_POLL_MS,
   apiUrl: process.env.GITHUB_API_URL,
   runnerCt: process.env.GITHUB_CI_RUNNER_CT,
@@ -156,6 +161,7 @@ const ci = new LocalCI(DATA_DIR, {
 const ciBroker = new CIBroker(DATA_DIR, {
   ci,
   adminToken: process.env.GITHUB_CI_ADMIN_TOKEN,
+  orgs: ciOrgs.orgs,
   brokerToken: process.env.CI_BROKER_TOKEN,
   maxConcurrent: process.env.CI_MAX_CONCURRENT,
   maxLoad: process.env.CI_MAX_LOAD,
@@ -1196,6 +1202,9 @@ server.listen(PORT, HOST, () => {
   console.log(`Monitoring ${store.monitors.length} target(s).`);
   console.log(infra.enabled ? `Infrastructure agents: ${[...infra.tokens.keys()].join(', ')}` : 'Infrastructure agents: none (set AGENT_TOKENS)');
   if (!ci.enabled) console.log('Local CI: off (set GITHUB_CI_TOKEN to show GitHub Actions runners and jobs)');
+  else if (ciOrgs.orgs.length) {
+    console.log(`Local CI: organizations ${ciOrgs.orgs.map(o => `${o.login} (read: ${o.tokenSetting}, runners: ${o.adminSetting})`).join(', ')}`);
+  }
   if (PEER_URLS.length) console.log(`Federated with ${PEER_URLS.length} peer server(s): ${PEER_URLS.join(', ')} (monitor sync ${SYNC_MONITORS ? 'on' : 'off - set PEER_TOKEN'})`);
   const m = auth.methods();
   if (m.password) console.log(`Sign-in: the admin password (AUTH_MODE=password)${m.cloudflare ? `, and Cloudflare Access (${m.team})` : ''}`);

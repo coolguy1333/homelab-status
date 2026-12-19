@@ -46,6 +46,9 @@ Set them in your shell, in Docker/Compose, in `/etc/uptime-monitor.env` (systemd
 | `GITHUB_CI_TIMEZONE` | `TZ`, else `UTC` | IANA time zone (e.g. `America/Chicago`) for the Local CI page's days and 14-day window, so "today" matches your clock. An unknown name falls back to UTC. |
 | `GITHUB_CI_ADMIN_TOKEN` | | Fine-grained GitHub token with **Administration: Read and write** on all repositories, for the [CI scheduler](#ci-scheduler-one-queue-oldest-first) (secret). Used only to register one-shot runners and delete them; never saved, logged or shown. Unset = no scheduler (each repository's runner takes its own jobs). |
 | `CI_BROKER_TOKEN` | | Shared secret between this server and `gh-runner-broker` on the runner machine (secret). Both this and `GITHUB_CI_ADMIN_TOKEN` must be set for the scheduler. |
+| `GITHUB_CI_ORGS` | | Comma-separated GitHub organization logins (e.g. `example-org,another-org`) whose repositories the Local CI page and the scheduler cover too, next to your account's. See [Organizations](#organizations). Unset = only your account's repositories. |
+| `GITHUB_CI_ORG_TOKEN_<ORG>` | `GITHUB_CI_TOKEN` | Read token for one organization in `GITHUB_CI_ORGS` (secret): fine-grained, resource owner that organization, read-only **Actions**, **Administration** and **Metadata** on all its repositories. `<ORG>` is the login upper-cased with anything not A-Z/0-9 turned into `_` (`example-org` → `GITHUB_CI_ORG_TOKEN_EXAMPLE_ORG`). |
+| `GITHUB_CI_ORG_ADMIN_TOKEN_<ORG>` | `GITHUB_CI_ADMIN_TOKEN` | Admin token for one organization (secret): fine-grained, resource owner that organization, **Administration: Read and write** on all its repositories. Registers and deletes the scheduler's one-shot runners for its repositories. |
 | `CI_MAX_CONCURRENT` | `16` | Most scheduled jobs at once ("Run now" may go 4 past it). |
 | `CI_MAX_LOAD` | `12` | Start another job only while the runner machine's 1-minute load average is below this (runners still starting count as 1 each). |
 | `CI_MIN_FREE_MB` | `1536` | ...and while at least this much memory + free swap is available there. |
@@ -324,6 +327,34 @@ rounds each job up to a whole minute).
 
 A token without **Administration** still shows jobs and the queue; the page says which repositories can't list
 runners.
+
+### Organizations
+
+A fine-grained token has one resource owner, so the tokens above only see your account's repositories. To cover
+repositories owned by organizations too, list them in `GITHUB_CI_ORGS` and give each one its own pair of tokens
+(GitHub → Settings → Developer settings → Fine-grained tokens, **resource owner: the organization**, All
+repositories; an organization may have to approve the token first):
+
+```bash
+GITHUB_CI_ORGS=example-org,another-org
+GITHUB_CI_ORG_TOKEN_EXAMPLE_ORG=github_pat_...        # read-only Actions, Administration, Metadata
+GITHUB_CI_ORG_ADMIN_TOKEN_EXAMPLE_ORG=github_pat_...  # Administration: Read and write
+GITHUB_CI_ORG_TOKEN_ANOTHER_ORG=github_pat_...
+GITHUB_CI_ORG_ADMIN_TOKEN_ANOTHER_ORG=github_pat_...
+```
+
+Each organization's repositories are listed with `GET /orgs/{org}/repos` (every page, archived ones skipped) every
+10 minutes, and its runners, runs, jobs, scheduled workflows and one-shot runners use that organization's tokens.
+They appear everywhere your own repositories do (the Local CI page, its queue, stats and Schedule rows, and the
+`get_local_ci` tool), shown as `owner/name` once any organization is set. The scheduler keeps **one** queue, oldest
+job first, across your account and every organization.
+
+While an organization's own token is unset, `GITHUB_CI_TOKEN` / `GITHUB_CI_ADMIN_TOKEN` are tried in its place (a
+classic token may cover the organization; a fine-grained one sees at most its public repositories and can't start
+runners there), and the page says so. A missing, rejected or refused organization token is reported in plain words
+for that organization only (on the Local CI page and in `get_local_ci` under `organizations`): your own repositories
+keep working, and a job whose runner GitHub refuses waits (backing off up to 5 minutes) while the rest of the queue
+starts. Repository-level self-hosted runners must be allowed in the organization (**Settings → Actions → Runners**).
 
 ### CI scheduler: one queue, oldest first
 
