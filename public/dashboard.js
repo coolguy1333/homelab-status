@@ -1233,6 +1233,24 @@ const Dash = (() => {
           ${r.lines ? `<button class="linkbtn" data-runlog="${esc(r.id)}" data-agent="${esc(a.name)}">View log</button>` : ''}</span></li>`).join('')}</ul>`);
   }
 
+  // One layout for every machine on the Updates page (Proxmox hosts and the backup server): same header,
+  // policy row, last run, buttons, facts row, then logs.
+  function schedCard(o) {
+    const w = o.waiting || {};
+    const meta = o.meta.filter(([, v]) => v).map(([k, v]) => `<span>${esc(k)} <b>${esc(String(v))}</b></span>`).join('');
+    return `<div class="card pad sched"><div class="host-head">${dot(o.online ? 'up' : 'down')}<div><h3>${esc(o.name)} <span class="muted">${esc(o.ip || '')}</span></h3>
+        <div class="muted">Nightly at <b>${esc(o.nightly || '?')}</b> (by ${esc(o.by)}) · packages: ${esc(w.count ?? '—')} waiting${w.security ? ` (<span class="pct-bad">${esc(w.security)} security</span>)` : ''}
+          · ${o.checkBtn}</div></div>
+          ${o.reboot ? '<span class="pill warn">reboot needed</span>' : ''}</div>
+        ${o.policy ? `<div class="policy"><span class="pol-k">Nightly run installs</span>${o.policy}</div>` : `<p class="muted">${o.policyNote || ''}</p>`}
+        ${o.last ? `<p>${levelTag(o.last.level)} Last run ${esc(ago(o.last.t))}: ${esc(String(o.last.summary).split('\n')[0])}</p>` : `<p class="muted">${o.lastEmpty}</p>`}
+        ${o.actions ? `<div class="cd-actions">${o.actions}</div>` : ''}
+        <div class="meta">${meta}</div>
+        ${o.logs}
+        ${o.history}
+      </div>`;
+  }
+
   // ------------------------------------------------------------ Updates
   function viewUpdates() {
     const ag = agents().filter(a => a.report);
@@ -1274,19 +1292,19 @@ const Dash = (() => {
       const oldAgent = !verGte(a.report.agentVersion, '1.9.0');
       const syncing = a.policy && !oldAgent && (!a.report.policy || a.report.policy.at !== a.policy.at);
       const ctSec = containers().filter(c => c.agent === a.name).reduce((n, c) => n + ((c.updates && c.updates.security) || 0), 0);
-      return `<div class="card pad sched"><div class="host-head">${dot(a.online ? 'up' : 'down')}<div><h3>${esc(hostOf(a))}</h3>
-        <div class="muted">Nightly at <b>${esc(sch.updates || '?')}</b> · host packages: ${hu.count ?? '—'} waiting${hu.security ? ` (<span class="pct-bad">${hu.security} security</span>)` : ''}
-          · <button class="linkbtn" data-act="check-updates" data-agent="${esc(a.name)}" data-name="${esc(hostOf(a))}">check now</button></div></div></div>
-        <div class="policy"><span class="pol-k">Nightly run installs</span>
-          <div class="seg small" data-policy="${esc(a.name)}"><button class="${want ? '' : 'on'}" data-val="full" title="Security updates always; everything else when the agent rates it low-risk (the rest waits for approval)">Everything low-risk</button><button class="${want ? 'on' : ''}" data-val="security" title="Only security updates; nothing else is installed or queued for approval">Security only</button></div>
-          ${oldAgent && a.policy ? `<span class="pct-warn pol-note">agent ${esc(a.report.agentVersion || '?')} ignores this — update it to 1.9</span>` : syncing ? '<span class="muted pol-note">sending to the agent…</span>' : ''}</div>
-        ${last ? `<p>${levelTag(last.level)} Last run ${esc(ago(last.t))}: ${esc(last.summary.split('\n')[0])}</p>` : '<p class="muted">No update run yet — the first one is tonight.</p>'}
-        <div class="cd-actions"><button class="btn small" data-act="update-all" data-agent="${esc(a.name)}" data-name="${esc(hostOf(a))}">⟳ Run the nightly update now</button>
-          <button class="btn small" data-act="update-all-security" data-agent="${esc(a.name)}" data-name="${esc(hostOf(a))}" ${ctSec ? '' : 'title="No container reports security updates right now"'}>⛨ Security updates only${ctSec ? ` (${ctSec})` : ''}</button></div>
-        ${actionLog(a.name, null)}
-        ${updateLogs(a, 'host')}
-        ${runs.length ? details(`runs:${a.name}`, `Run history (${runs.length})`, `<ul class="events">${runs.slice().reverse().map(u => `<li><time>${esc(fmtDate(u.t))}</time>${levelTag(u.level)}<span><pre class="inline">${esc(u.summary)}</pre></span></li>`).join('')}</ul>`) : ''}
-      </div>`;
+      const h = a.report.host || {};
+      return schedCard({
+        online: a.online, name: hostOf(a), ip: h.ip, reboot: h.rebootRequired, nightly: sch.updates, waiting: hu, by: a.name,
+        checkBtn: `<button class="linkbtn" data-act="check-updates" data-agent="${esc(a.name)}" data-name="${esc(hostOf(a))}">check now</button>`,
+        policy: `<div class="seg small" data-policy="${esc(a.name)}"><button class="${want ? '' : 'on'}" data-val="full" title="Security updates always; everything else when the agent rates it low-risk (the rest waits for approval)">Everything low-risk</button><button class="${want ? 'on' : ''}" data-val="security" title="Only security updates; nothing else is installed or queued for approval">Security only</button></div>
+          ${oldAgent && a.policy ? `<span class="pct-warn pol-note">agent ${esc(a.report.agentVersion || '?')} ignores this — update it to 1.9</span>` : syncing ? '<span class="muted pol-note">sending to the agent…</span>' : ''}`,
+        last, lastEmpty: 'No update run yet — the first one is tonight.',
+        actions: `<button class="btn small" data-act="update-all" data-agent="${esc(a.name)}" data-name="${esc(hostOf(a))}">⟳ Run the nightly update now</button>
+          <button class="btn small" data-act="update-all-security" data-agent="${esc(a.name)}" data-name="${esc(hostOf(a))}" ${ctSec ? '' : 'title="No container reports security updates right now"'}>⛨ Security updates only${ctSec ? ` (${ctSec})` : ''}</button>`,
+        meta: [['PVE', h.pveVersion && String(h.pveVersion).split('/')[0]], ['Kernel', h.kernel], ['Up', h.uptime && duration(h.uptime).split(' ').slice(0, 2).join(' ')], ['Checked', hu.checkedAt ? ago(hu.checkedAt) : 'tonight']],
+        logs: `${actionLog(a.name, null)}${updateLogs(a, 'host')}`,
+        history: runs.length ? details(`runs:${a.name}`, `Run history (${runs.length})`, `<ul class="events">${runs.slice().reverse().map(u => `<li><time>${esc(fmtDate(u.t))}</time>${levelTag(u.level)}<span><pre class="inline">${esc(u.summary)}</pre></span></li>`).join('')}</ul>`) : '',
+      });
     }).join('');
 
     // The backup server's own packages (one agent manages them, "pbs_updates" in its config): same card as a host,
@@ -1302,27 +1320,19 @@ const Dash = (() => {
       const runs = ph.runs || [];
       const last = runs[runs.length - 1];
       const btn = (act, label, extra = '') => `<button class="btn small" data-act="${act}" data-agent="${esc(a.name)}" data-name="${esc(ph.name)}" ${extra}>${label}</button>`;
-      return `<div class="card pad sched"><div class="host-head">${dot(a.online ? 'up' : 'down')}<div><h3>${esc(ph.name)} <span class="muted">${esc(ph.ip || '')}</span></h3>
-        <div class="muted">Nightly at <b>${esc(sch.updates || '?')}</b> (by ${esc(a.name)}) · packages: ${esc(pu.count ?? '—')} waiting${pu.security ? ` (<span class="pct-bad">${esc(pu.security)} security</span>)` : ''}
-          · <button class="linkbtn" data-act="check-pbs-updates" data-agent="${esc(a.name)}" data-name="${esc(ph.name)}">check now</button></div></div>
-          ${ph.rebootRequired ? '<span class="pill warn">reboot needed</span>' : ''}</div>
-        ${newAgent ? `<div class="policy"><span class="pol-k">Nightly run installs</span>
-          <div class="seg small" data-pbspolicy="${esc(a.name)}"><button class="${want === 'ask' ? 'on' : ''}" data-val="ask" title="Nothing is installed by itself: updates wait for your approval">Ask me first</button><button class="${want === 'security' ? 'on' : ''}" data-val="security" title="The nightly run installs the backup server's security updates (after any running backup); everything else waits for approval">Security only</button></div>
-          ${syncing ? '<span class="muted pol-note">sending to the agent…</span>' : ''}</div>`
-          : `<p class="muted">Updates of the backup server wait for your approval (agent ${esc(a.report.agentVersion || '?')}: update it to 1.17 for the buttons).</p>`}
-        ${last ? `<p>${levelTag(last.level)} Last run ${esc(ago(last.t))}: ${esc(String(last.summary).split('\n')[0])}</p>` : `<p class="muted">No update run yet${waiting ? ` — <b>${waiting}</b> waiting for approval above` : ''}.</p>`}
-        ${newAgent ? `<div class="cd-actions">${btn('pbs-update-all', '⟳ Update the backup server now', pu.count === 0 ? 'title="Up to date at the last check"' : '')}
-          ${btn('pbs-update-security', `⛨ Security updates only${pu.security ? ` (${pu.security})` : ''}`, pu.security ? '' : 'title="No security updates at the last check"')}</div>` : ''}
-        <div class="meta">
-          ${ph.version ? `<span>PBS <b>${esc(String(ph.version).split(' ')[0])}</b></span>` : ''}
-          ${ph.kernel ? `<span>Kernel <b>${esc(ph.kernel)}</b></span>` : ''}
-          ${ph.uptime ? `<span>Up <b>${esc(duration(ph.uptime).split(' ').slice(0, 2).join(' '))}</b></span>` : ''}
-          <span>Checked <b>${pu.checkedAt ? esc(ago(pu.checkedAt)) : 'tonight'}</b></span>
-        </div>
-        ${actionLog(a.name, null, { pbs: true })}
-        ${updateLogs(a, 'pbs')}
-        ${runs.length ? details(`pbsruns:${a.name}`, `Run history (${runs.length})`, `<ul class="events">${runs.slice().reverse().map(u => `<li><time>${esc(fmtDate(u.t))}</time>${levelTag(u.level)}<span><pre class="inline">${esc(u.summary)}</pre></span></li>`).join('')}</ul>`) : ''}
-      </div>`;
+      return schedCard({
+        online: a.online, name: ph.name, ip: ph.ip, reboot: ph.rebootRequired, nightly: sch.updates, waiting: pu, by: a.name,
+        checkBtn: `<button class="linkbtn" data-act="check-pbs-updates" data-agent="${esc(a.name)}" data-name="${esc(ph.name)}">check now</button>`,
+        policy: newAgent ? `<div class="seg small" data-pbspolicy="${esc(a.name)}"><button class="${want === 'ask' ? 'on' : ''}" data-val="ask" title="Nothing is installed by itself: updates wait for your approval">Ask me first</button><button class="${want === 'security' ? 'on' : ''}" data-val="security" title="The nightly run installs the backup server's security updates (after any running backup); everything else waits for approval">Security only</button></div>
+          ${syncing ? '<span class="muted pol-note">sending to the agent…</span>' : ''}` : null,
+        policyNote: newAgent ? '' : `Updates of the backup server wait for your approval (agent ${esc(a.report.agentVersion || '?')}: update it to 1.17 for the buttons).`,
+        last, lastEmpty: `No update run yet${waiting ? ` — <b>${waiting}</b> waiting for approval above` : ''}.`,
+        actions: newAgent ? `${btn('pbs-update-all', '⟳ Update the backup server now', pu.count === 0 ? 'title="Up to date at the last check"' : '')}
+          ${btn('pbs-update-security', `⛨ Security updates only${pu.security ? ` (${pu.security})` : ''}`, pu.security ? '' : 'title="No security updates at the last check"')}` : '',
+        meta: [['PBS', ph.version && String(ph.version).split(' ')[0]], ['Kernel', ph.kernel], ['Up', ph.uptime && duration(ph.uptime).split(' ').slice(0, 2).join(' ')], ['Checked', pu.checkedAt ? ago(pu.checkedAt) : 'tonight']],
+        logs: `${actionLog(a.name, null, { pbs: true })}${updateLogs(a, 'pbs')}`,
+        history: runs.length ? details(`pbsruns:${a.name}`, `Run history (${runs.length})`, `<ul class="events">${runs.slice().reverse().map(u => `<li><time>${esc(fmtDate(u.t))}</time>${levelTag(u.level)}<span><pre class="inline">${esc(u.summary)}</pre></span></li>`).join('')}</ul>`) : '',
+      });
     }).join('');
 
     const uf = st.filters.upd;
