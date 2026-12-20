@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.36.0](https://github.com/coolguy1333/homelab-status/compare/v2.35.2...v2.36.0) (2026-12-20)
+
+
+### Features
+
+* say what to do next in every alert and send Discord embeds ([13deecc](https://github.com/coolguy1333/homelab-status/commit/13deecc1f6b13075e7744e933c08d982734af44d))
+* say what to do next in every alert and send Discord embeds ([e5ed3a2](https://github.com/coolguy1333/homelab-status/commit/e5ed3a2d97a96052b4f3176ef26b96de6485fc51))
+
+
+### Bug Fixes
+
+* keep container numbers out of alert text ([876c687](https://github.com/coolguy1333/homelab-status/commit/876c687e7e1b193abde5a240630069f4399d895c))
+
 ## [2.35.2](https://github.com/coolguy1333/homelab-status/compare/v2.35.1...v2.35.2) (2026-12-20)
 
 
