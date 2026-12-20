@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.35.1](https://github.com/coolguy1333/homelab-status/compare/v2.35.0...v2.35.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **ui:** use the same wording on all three update cards ([ece5528](https://github.com/coolguy1333/homelab-status/commit/ece55287e66664c2496ee5fa80aa214d17e7d117))
+* **ui:** use the same wording on all three update cards ([275802b](https://github.com/coolguy1333/homelab-status/commit/275802b2c6a4cdb475798d12493de1c3c10e09f2))
+
 ## [2.35.0](https://github.com/coolguy1333/homelab-status/compare/v2.34.0...v2.35.0) (2026-12-20)
 
 
