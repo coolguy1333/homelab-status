@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.33.2](https://github.com/coolguy1333/homelab-status/compare/v2.33.1...v2.33.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **agent:** check the MHS Today app port after update reboots again ([9a93520](https://github.com/coolguy1333/homelab-status/commit/9a93520c85efda1cda787691f13a49cbf81ff8b3))
+* **agent:** check the MHS Today app port after update reboots again ([cc1c8bd](https://github.com/coolguy1333/homelab-status/commit/cc1c8bd4af83c638cd4c9d6b0542b5e256e42aaa))
+
 ## [2.33.1](https://github.com/coolguy1333/homelab-status/compare/v2.33.0...v2.33.1) (2026-12-19)
 
 
