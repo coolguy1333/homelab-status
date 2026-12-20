@@ -229,11 +229,14 @@ const Dash = (() => {
       else if (!a.online) push('err', `Agent ${a.name} (${hostOf(a)}) offline — last report ${ago(a.receivedAt)}`, 'overview');
       const r = a.report || {};
       if (r.host && r.host.unreachable) push('err', `${a.name} cannot reach Proxmox host ${r.host.ip}`, 'overview');
-      const waiting = (r.pending || []).filter(p => !a.decisions[p.id]);
+      const allWaiting = (r.pending || []).filter(p => !a.decisions[p.id]);
+      const waiting = allWaiting.filter(p => p.kind !== 'host-reboot' && p.kind !== 'pbs-reboot');
+      const hostRebootAsk = allWaiting.some(p => p.kind === 'host-reboot');
+      const pbsRebootAsk = allWaiting.some(p => p.kind === 'pbs-reboot');
       if (waiting.length) push('warn', `${waiting.length} item${waiting.length > 1 ? 's' : ''} waiting for your approval on ${hostOf(a)}`, 'updates');
       if (a.progress) push(progStale(a.progress) ? 'warn' : 'info', progStale(a.progress) ? `${a.progress.target === 'pbs' ? `Update of backup server ${pbsNameOf(a)}` : `Update run on ${hostOf(a)}`} has not reported progress for a while` : `Updating on ${a.progress.target === 'pbs' ? pbsNameOf(a) : hostOf(a)}: ${a.progress.kind === 'run' ? `${a.progress.done}/${a.progress.total} containers · ` : ''}${progNow(a.progress)}`, 'updates');
-      if (r.host && r.host.rebootRequired) push('info', `${hostOf(a)} needs a reboot to finish updates`, 'updates');
-      if (r.pbsHost && r.pbsHost.rebootRequired) push('info', `Backup server ${r.pbsHost.name} needs a reboot to finish updates`, 'updates');
+      if ((r.host && r.host.rebootRequired) || hostRebootAsk) push(hostRebootAsk ? 'warn' : 'info', `${hostOf(a)} needs a reboot to finish updates${hostRebootAsk ? ' (waiting for your approval)' : ''}`, 'updates');
+      if ((r.pbsHost && r.pbsHost.rebootRequired) || pbsRebootAsk) push(pbsRebootAsk ? 'warn' : 'info', `Backup server ${(r.pbsHost && r.pbsHost.name) || pbsNameOf(a)} needs a reboot to finish updates${pbsRebootAsk ? ' (waiting for your approval)' : ''}`, 'updates');
       for (const s of (r.host && r.host.storage) || []) if (s.total && s.used / s.total >= 0.9) push('warn', `${hostOf(a)} storage ${s.name} is ${Math.round(s.used / s.total * 100)}% full`, 'overview');
       const recent = ((r.backups && r.backups.tasks) || []).filter(t => Date.now() - t.t < 24 * HOUR);
       const failed = recent.filter(t => runState(t) === 'failed');
