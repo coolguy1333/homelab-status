@@ -1299,9 +1299,9 @@ const Dash = (() => {
         policy: `<div class="seg small" data-policy="${esc(a.name)}"><button class="${want ? '' : 'on'}" data-val="full" title="Security updates always; everything else when the agent rates it low-risk (the rest waits for approval)">Everything low-risk</button><button class="${want ? 'on' : ''}" data-val="security" title="Only security updates; nothing else is installed or queued for approval">Security only</button></div>
           ${oldAgent && a.policy ? `<span class="pct-warn pol-note">agent ${esc(a.report.agentVersion || '?')} ignores this — update it to 1.9</span>` : syncing ? '<span class="muted pol-note">sending to the agent…</span>' : ''}`,
         last, lastEmpty: 'No update run yet — the first one is tonight.',
-        actions: `<button class="btn small" data-act="update-all" data-agent="${esc(a.name)}" data-name="${esc(hostOf(a))}">⟳ Run the nightly update now</button>
+        actions: `<button class="btn small" data-act="update-all" data-agent="${esc(a.name)}" data-name="${esc(hostOf(a))}">⟳ Update now</button>
           <button class="btn small" data-act="update-all-security" data-agent="${esc(a.name)}" data-name="${esc(hostOf(a))}" ${ctSec ? '' : 'title="No container reports security updates right now"'}>⛨ Security updates only${ctSec ? ` (${ctSec})` : ''}</button>`,
-        meta: [['PVE', h.pveVersion && String(h.pveVersion).split('/')[0]], ['Kernel', h.kernel], ['Up', h.uptime && duration(h.uptime).split(' ').slice(0, 2).join(' ')], ['Checked', hu.checkedAt ? ago(hu.checkedAt) : 'tonight']],
+        meta: [['Version', h.pveVersion && String(h.pveVersion).split('/')[0]], ['Kernel', h.kernel], ['Up', h.uptime && duration(h.uptime).split(' ').slice(0, 2).join(' ')], ['Checked', hu.checkedAt ? ago(hu.checkedAt) : 'tonight']],
         logs: `${actionLog(a.name, null)}${updateLogs(a, 'host')}`,
         history: runs.length ? details(`runs:${a.name}`, `Run history (${runs.length})`, `<ul class="events">${runs.slice().reverse().map(u => `<li><time>${esc(fmtDate(u.t))}</time>${levelTag(u.level)}<span><pre class="inline">${esc(u.summary)}</pre></span></li>`).join('')}</ul>`) : '',
       });
@@ -1325,11 +1325,11 @@ const Dash = (() => {
         checkBtn: `<button class="linkbtn" data-act="check-pbs-updates" data-agent="${esc(a.name)}" data-name="${esc(ph.name)}">check now</button>`,
         policy: newAgent ? `<div class="seg small" data-pbspolicy="${esc(a.name)}"><button class="${want === 'ask' ? 'on' : ''}" data-val="ask" title="Nothing is installed by itself: updates wait for your approval">Ask me first</button><button class="${want === 'security' ? 'on' : ''}" data-val="security" title="The nightly run installs the backup server's security updates (after any running backup); everything else waits for approval">Security only</button></div>
           ${syncing ? '<span class="muted pol-note">sending to the agent…</span>' : ''}` : null,
-        policyNote: newAgent ? '' : `Updates of the backup server wait for your approval (agent ${esc(a.report.agentVersion || '?')}: update it to 1.17 for the buttons).`,
+        policyNote: newAgent ? '' : `Updates of this server wait for your approval (agent ${esc(a.report.agentVersion || '?')}: update it to 1.17 for the buttons).`,
         last, lastEmpty: `No update run yet${waiting ? ` — <b>${waiting}</b> waiting for approval above` : ''}.`,
-        actions: newAgent ? `${btn('pbs-update-all', '⟳ Update the backup server now', pu.count === 0 ? 'title="Up to date at the last check"' : '')}
+        actions: newAgent ? `${btn('pbs-update-all', '⟳ Update now', pu.count === 0 ? 'title="Up to date at the last check"' : '')}
           ${btn('pbs-update-security', `⛨ Security updates only${pu.security ? ` (${pu.security})` : ''}`, pu.security ? '' : 'title="No security updates at the last check"')}` : '',
-        meta: [['PBS', ph.version && String(ph.version).split(' ')[0]], ['Kernel', ph.kernel], ['Up', ph.uptime && duration(ph.uptime).split(' ').slice(0, 2).join(' ')], ['Checked', pu.checkedAt ? ago(pu.checkedAt) : 'tonight']],
+        meta: [['Version', ph.version && String(ph.version).split(' ')[0]], ['Kernel', ph.kernel], ['Up', ph.uptime && duration(ph.uptime).split(' ').slice(0, 2).join(' ')], ['Checked', pu.checkedAt ? ago(pu.checkedAt) : 'tonight']],
         logs: `${actionLog(a.name, null, { pbs: true })}${updateLogs(a, 'pbs')}`,
         history: runs.length ? details(`pbsruns:${a.name}`, `Run history (${runs.length})`, `<ul class="events">${runs.slice().reverse().map(u => `<li><time>${esc(fmtDate(u.t))}</time>${levelTag(u.level)}<span><pre class="inline">${esc(u.summary)}</pre></span></li>`).join('')}</ul>`) : '',
       });
