@@ -186,6 +186,7 @@
         <textarea name="webhooks" rows="3" spellcheck="false" placeholder="https://discord.com/api/webhooks/…"></textarea>
       </label>
       <p class="hint" id="envWebhookHint" hidden>Webhooks from <code>NOTIFY_WEBHOOK_URL</code> are also used.</p>
+      <p class="hint" id="emailHint" hidden></p>
       <label>How to reach your agents <span class="muted">(added to every "Copy plan" hand-off for Claude Code; empty = left out)</span>
         <textarea name="agentAccess" rows="2" maxlength="1000" spellcheck="false" placeholder="e.g. You can SSH to the agent containers over Tailscale (agent1 100.64.0.1 on host pve1 192.168.1.10) and from there reach the Proxmox hosts as root via the agent user's key."></textarea>
       </label>

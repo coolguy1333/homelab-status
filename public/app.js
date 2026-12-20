@@ -590,6 +590,7 @@ async function openSettings() {
     form.agentAccess.value = s.agentAccess || '';
     $('#wmAlertsField').hidden = !(s.webmanager && s.webmanager.configured);
     $('#envWebhookHint').hidden = !s.envWebhooks;
+    { const h = $('#emailHint'); const e = s.email; h.hidden = !(e && e.enabled); if (e && e.enabled) h.textContent = e.from ? `Email alerts are on (from ${e.from}, ${e.recipients} recipient${e.recipients === 1 ? '' : 's'}).` : 'Email alerts are on.'; }
     const a = s.auth || {};
     const peers = s.peers || {};
     const who = state.data && state.data.user;

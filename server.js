@@ -804,6 +804,7 @@ async function handleApi(req, res, url) {
       return send(res, 200, {
         ...masked,
         envWebhooks: Boolean(process.env.NOTIFY_WEBHOOK_URL),
+        email: canControl ? notifier.mailer.status() : { enabled: notifier.mailer.enabled },
         peers: { count: PEER_URLS.length, sync: SYNC_MONITORS },
         webmanagerAlerts: Boolean(store.settings.webmanagerAlerts),
         webmanager: { configured: webmanager.enabled },
@@ -850,7 +851,7 @@ async function handleApi(req, res, url) {
 
   if (p === '/api/settings/test-notification' && method === 'POST') {
     if (needControl() || needJson()) return;
-    if (!notifier.urls().length) return send(res, 400, { error: 'No webhooks configured' });
+    if (!notifier.urls().length && !notifier.mailer.enabled) return send(res, 400, { error: 'No webhooks or email configured' });
     return send(res, 200, { results: await notifier.test() });
   }
 
