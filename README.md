@@ -90,6 +90,7 @@ Add this repository as a source, choose **Deploy as an app**, then set the varia
 | `GITHUB_CI_TOKEN` | optional: fine-grained GitHub token, read-only **Actions**, **Administration** and **Metadata** on all repositories, for the **Local CI** page. Same value on both status containers |
 | `GITHUB_CI_ORGS` | optional: organizations whose repositories Local CI shows and schedules too, each with its own `GITHUB_CI_ORG_TOKEN_<ORG>` and `GITHUB_CI_ORG_ADMIN_TOKEN_<ORG>` ([docs/CONFIGURATION.md](docs/CONFIGURATION.md#organizations)) |
 | `NOTIFY_WEBHOOK_URL` | optional Discord/Slack/ntfy for alerts (agent offline, rollbacks, approvals) |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` / `ALERT_EMAILS` | optional email alerts (monitor down/up, agent offline, update needs approval, update finished or failed, errors). Works with Cloudflare Email Sending (`smtp.mx.cloudflare.net`, port 465, user `api_token`), or any SMTP relay; at most 30 mails an hour. `ALERT_EMAILS` is comma separated. Settings → Send test also sends a test email |
 
 Then point each agent at the site (on each connector, as root):
 
