@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.34.0](https://github.com/coolguy1333/homelab-status/compare/v2.33.2...v2.34.0) (2026-12-20)
+
+
+### Features
+
+* **ui:** give GOD, HELP and the backup server the same update card layout ([be1210a](https://github.com/coolguy1333/homelab-status/commit/be1210a89772d7547b0829d3b531b42f7a3685bc))
+* **ui:** give GOD, HELP and the backup server the same update card layout ([a457f2e](https://github.com/coolguy1333/homelab-status/commit/a457f2eb6c52d1c6d40a2d0d89e0652607c30eb9))
+
+
+### Bug Fixes
+
+* **agent:** treat the two MHS Today containers as an HA pair when updating ([78a23cb](https://github.com/coolguy1333/homelab-status/commit/78a23cb446bb69581e5ca9ec5fc55e70926e8634))
+* **agent:** treat the two MHS Today containers as an HA pair when updating ([f0b7a3e](https://github.com/coolguy1333/homelab-status/commit/f0b7a3e6397cf7b784bdab23e82703d1924beb0d))
+
 ## [2.33.2](https://github.com/coolguy1333/homelab-status/compare/v2.33.1...v2.33.2) (2026-12-20)
 
 
