@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.27.1"
+VERSION = "1.27.2"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -4875,11 +4875,12 @@ def update_lease(what, wait_s, ttl=LEASE_TTL, release=True):
 def ha_peer(vmid):
     """(kind, peer ip) when the container is one half of an HA pair, else None. ("unknown", None) when the
     container couldn't be looked into: treated as a pair, so a failed check never lets both halves go down."""
-    rc, out = cx(vmid, "for f in /etc/um-ha.conf /etc/wm-ha.conf; do [ -f $f ] && echo \"$f $(sed -n 's/^PEER_IP=//p' $f | head -1)\"; done; echo HA-CHECKED", 60)
+    rc, out = cx(vmid, "for f in /etc/um-ha.conf /etc/wm-ha.conf; do [ -f $f ] && echo \"$f $(sed -n 's/^PEER_IP=//p' $f | head -1)\"; done; "
+              "[ -f /etc/mhs-today/peer ] && echo \"/etc/mhs-today.conf $(head -1 /etc/mhs-today/peer)\"; echo HA-CHECKED", 60)
     if rc != 0 or "HA-CHECKED" not in out:
         return "unknown", None
     for line in out.splitlines():
-        m = re.match(r"^/etc/(um-ha|wm-ha)\.conf\s+(\d+\.\d+\.\d+\.\d+)\s*$", line.strip())
+        m = re.match(r"^/etc/(um-ha|wm-ha|mhs-today)\.conf\s+(\d+\.\d+\.\d+\.\d+)\s*$", line.strip())
         if m:
             return m.group(1), m.group(2)
     return None
@@ -4896,6 +4897,16 @@ def peer_healthy(kind, ip):
             synced = d.get("syncedAt") or 0
             fresh = now_ms() - synced < 120e3
             return (d.get("role") == "replica" and fresh, f"{d.get('role')}, last sync {_ago(synced) if synced else 'never'}")
+        if kind == "mhs-today":
+            # active/standby (role.sh): the peer is fine if it serves, or if it is a standby that is up (it pulls
+            # the leader's data every 15 s and takes over after ~45 s)
+            try:
+                with urllib.request.urlopen(f"http://{ip}:8080/api/health", timeout=5) as r:
+                    return r.status == 200, "serving"
+            except (urllib.error.URLError, OSError, ValueError):
+                import socket
+                with socket.create_connection((ip, 22), timeout=5):
+                    return True, "standby, up"
         req = urllib.request.Request(f"http://{ip}:8080/healthz", headers={"Host": "127.0.0.1"})
         with urllib.request.urlopen(req, timeout=5) as r:
             return r.status == 200, f"healthz {r.status}"
