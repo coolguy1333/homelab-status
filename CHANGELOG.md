@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.35.0](https://github.com/coolguy1333/homelab-status/compare/v2.34.0...v2.35.0) (2026-12-20)
+
+
+### Features
+
+* email alerts over SMTP (Cloudflare Email Sending) for down, update and failure events ([b42139e](https://github.com/coolguy1333/homelab-status/commit/b42139e63793e662748b41a01e98a1fc638961c5))
+
 ## [2.34.0](https://github.com/coolguy1333/homelab-status/compare/v2.33.2...v2.34.0) (2026-12-20)
 
 
