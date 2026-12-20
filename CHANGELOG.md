@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.35.2](https://github.com/coolguy1333/homelab-status/compare/v2.35.1...v2.35.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* merge reboot approvals into one Needs attention entry ([21d9b9e](https://github.com/coolguy1333/homelab-status/commit/21d9b9e5215f66273596f9e146ebb991bfa2f2e9))
+* merge reboot approvals into one Needs attention entry ([24f9553](https://github.com/coolguy1333/homelab-status/commit/24f955355d84cba9b544b336b4ba9311337cbfe9))
+
 ## [2.35.1](https://github.com/coolguy1333/homelab-status/compare/v2.35.0...v2.35.1) (2026-12-20)
 
 
