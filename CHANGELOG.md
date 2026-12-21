@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.36.1](https://github.com/coolguy1333/homelab-status/compare/v2.36.0...v2.36.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **agent:** pin the Claude model for agent runs ([9029e57](https://github.com/coolguy1333/homelab-status/commit/9029e57ad8101056ebd690c33aeeab8090a6d114))
+* **agent:** pin the Claude model for agent runs ([499eafe](https://github.com/coolguy1333/homelab-status/commit/499eafe58b9364f3f4d155e1b03a4e10fd7114b0))
+
 ## [2.36.0](https://github.com/coolguy1333/homelab-status/compare/v2.35.2...v2.36.0) (2026-12-20)
 
 
