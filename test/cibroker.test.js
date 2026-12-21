@@ -276,3 +276,14 @@ test('organizations unset: the account\'s admin token for everything, a failed s
   assert.deepEqual(gh.calls.map(c => c.auth), [`Bearer ${ADMIN}`], 'stops at the first failure, as before');
   assert.deepEqual(b.view().orgs, []);
 });
+
+test("a fork's waiting homelab job holds its whole repository: no runner it could be handed, not even by Run now", async () => {
+  const { b, ci, gh } = make([job(1, 'A', 100, { fromFork: true }), job(2, 'A', 150), job(3, 'C', 300)], { max: 5 });
+  await b.tick();
+  assert.deepEqual(gh.calls.filter(c => c.method === 'POST').map(c => c.url.match(/repos\/(o\/\w)/)[1]), ['o/C'], 'A gets none while the fork job waits');
+  await assert.rejects(b.promote(2, 'me'), e => e.status === 409 && /fork/.test(e.message));
+  // A fork job that asks for another label (a GitHub-hosted one) can't be taken by these runners: nothing is held.
+  ci.q = [job(1, 'A', 100, { fromFork: true, kind: 'github', labels: ['ubuntu-latest'] }), job(2, 'A', 150)];
+  await b.tick();
+  assert.equal(gh.calls.filter(c => c.method === 'POST' && /o\/A/.test(c.url)).length, 1, 'A starts once the fork job is gone');
+});
