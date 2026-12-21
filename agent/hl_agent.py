@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.27.2"
+VERSION = "1.28.0"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -165,6 +165,9 @@ def event(level, msg, s=None):
     e = {"id": secrets.token_hex(6), "t": now_ms(), "level": level, "msg": msg[:500]}
 
     def add(st):
+        # Stamped once the state lock is held: a report only sends events newer than its last one, so a time taken
+        # before a long wait for the lock (a report holds it for a minute or more) would never be sent.
+        e["t"] = now_ms()
         st["events"].append(e)
         p = st.get("progress")
         if p and p.get("id") == OWN_RUN:  # also into the log of the update this process is running
@@ -183,6 +186,26 @@ def cooled(s, key, seconds):
         return False
     s["cooldown"][key] = now_ms()
     return True
+
+
+def fresh_id(s, pid):
+    """An approval id not used before. An id whose decision was already handled would have the next approval of it
+    ignored (handle_replies skips handled ids), so the dashboard would say "approved" and nothing would run.
+    Stable between checks while nothing new is handled."""
+    handled = s.get("handled") or {}
+    while pid in handled:
+        pid += "-r" + str(handled[pid])[-6:]
+    return pid
+
+
+def keep_stopped(vmid, on):
+    """Remember (or forget) that a person shut this container down, so autofix doesn't start it again."""
+    with state() as s:
+        ks = s.setdefault("keepStopped", {})
+        if on:
+            ks[str(vmid)] = now_ms()
+        else:
+            ks.pop(str(vmid), None)
 
 
 def add_pending(s, item):
@@ -1414,6 +1437,10 @@ def parse_cron(line):
     dow = f[4].lower()
     for i, n in enumerate(days):
         dow = dow.replace(n, str(i))
+    mon = f[3].lower()
+    for i, n in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")):
+        mon = mon.replace(n, str(i + 1))
+    f[3] = mon
     if f[2] != "*" and dow != "*":
         return None   # cron's "day of month OR weekday": not one calendar event
     spec = {"wd": None, "year": None, "minute": _cal_field(f[0], 0, 59), "hour": _cal_field(f[1], 0, 23),
@@ -2338,7 +2365,8 @@ def collect_slow(s, node, host, containers, force=False, vms=()):
             seen[t["upid"]] = now_ms()
             who = f" of {t['vmid']}" if t["vmid"] else ""
             event("error", f"Backup{who} failed: {t['status']}", s)
-    s["seenTasks"] = {k: v for k, v in seen.items() if now_ms() - v < 14 * 86400e3}
+    listed = {t["upid"] for t in tasks}  # still in the task list: forgetting it would alert about it again
+    s["seenTasks"] = {k: v for k, v in seen.items() if k in listed or now_ms() - v < 14 * 86400e3}
     names = {c["vmid"]: c["name"] for c in containers}
     snaps = {}
     for v in sorted(ct_ids):
@@ -2947,6 +2975,12 @@ def autofix(s, host, containers):
         vmid = c["vmid"]
         if being_updated(s, vmid):
             continue  # the update run has it (a reboot or rollback in progress): it starts it again itself
+        kept = s.get("keepStopped") or {}
+        if str(vmid) in kept:
+            if c["status"] == "running":
+                kept.pop(str(vmid), None)  # started again some other way: back to normal
+            else:
+                continue  # shut down on purpose from the dashboard or chat: leave it off until someone starts it
         if c["onboot"] and c["status"] != "running" and vmid not in CFG["exclude_vmids"]:
             if cooled(s, f"start:{vmid}", 900):
                 rc, out = ssh(f"pct start {vmid}", 120)
@@ -3518,6 +3552,8 @@ def q_power(verb, word):
             return f"**{name}** (this agent's own container) reboots in 20 seconds."
     cmd = {"start": f"pct start {vmid}", "shutdown": f"pct shutdown {vmid} --timeout 120", "reboot": f"pct reboot {vmid} --timeout 120"}[verb]
     rc, out = ssh(cmd, 300)
+    if rc == 0:
+        keep_stopped(vmid, verb == "shutdown")
     rc2, st = ssh(f"pct status {vmid}")
     event("info" if rc == 0 else "error", f"{verb} {name} ({vmid}) from chat: {'done' if rc == 0 else out[-150:]}")
     word_done = {"start": "Started", "shutdown": "Shut down", "reboot": "Rebooted"}[verb]
@@ -3922,6 +3958,12 @@ def health(vmid):
     # upgraded (e.g. wtmpdb-rotate.timer) without anything actually being broken.
     rc, out = cx(vmid, "systemctl list-units --failed --type=service --plain --no-legend --no-pager 2>/dev/null | awk '{print $1}';"
                        " echo ---; ss -ltnH 2>/dev/null | awk '{print $4}'; echo ---; " + UMHA_PROBE, 60)
+    if out.count("---") < 2:
+        time.sleep(3)  # the exec timed out or failed: its error text is not a list of services. One more try.
+        rc, out = cx(vmid, "systemctl list-units --failed --type=service --plain --no-legend --no-pager 2>/dev/null | awk '{print $1}';"
+                           " echo ---; ss -ltnH 2>/dev/null | awk '{print $4}'; echo ---; " + UMHA_PROBE, 60)
+        if out.count("---") < 2:
+            return {"running": True, "failed": set(), "ports": set(), "unknown": True}
     failed_part, _, rest = out.partition("---")
     ports_part, _, umha_part = rest.partition("---")
     standby_port = umha_app_port(umha_part)
@@ -3944,6 +3986,8 @@ def broken(pre, post):
     problems = []
     if pre["running"] and not post["running"]:
         problems.append("container is not running")
+    if pre.get("unknown") or post.get("unknown"):
+        return problems  # one side could not be read (see health): nothing to compare, so no false rollback
     new_failed = post["failed"] - pre["failed"]
     if new_failed:
         problems.append("services failed: " + ", ".join(sorted(new_failed)[:10]))
@@ -4379,6 +4423,7 @@ def _update_container(vmid, name, mode="auto", only=None, nightly=False):
         others = [p for p in pkgs if not p["security"]] if plan == "security" else pkgs
         pid = f"ct-update-{vmid}-" + hashlib.sha1(json.dumps([(p['name'], p['new']) for p in others]).encode()).hexdigest()[:8]
         with state() as s:
+            pid = fresh_id(s, pid)
             for k in [k for k, v in s["pending"].items() if v.get("kind") == "risky-update" and v.get("vmid") == vmid and k != pid]:
                 s["pending"].pop(k)
             if pid not in s["pending"]:
@@ -4482,7 +4527,7 @@ def _update_container(vmid, name, mode="auto", only=None, nightly=False):
         set_container(vmid, lastUpdate={"t": now_ms(), "result": "rolled-back" if rc == 0 else "failed", "msg": msg},
                       blocked=f"rolled back on {time.strftime('%Y-%m-%d')} ({'; '.join(problems)[:150]})")
         with state() as s:
-            pid = f"ct-retry-{vmid}"
+            pid = fresh_id(s, f"ct-retry-{vmid}")
             add_pending(s, {"id": pid, "kind": "risky-update", "vmid": vmid,
                             "summary": f"Retry updates on {label} (last attempt was rolled back)",
                             "details": f"Problems after updating:\n- " + "\n- ".join(problems) + f"\n\napt output (tail):\n{out[-3000:]}"
@@ -4516,7 +4561,7 @@ def check_host_updates():
         for k in [k for k, v in s["pending"].items() if v.get("kind") == "host-update" and v.get("status") != "approved"]:
             s["pending"].pop(k)
         if pkgs:
-            pid = "host-update-" + hashlib.sha1(json.dumps([(p['name'], p['new']) for p in pkgs]).encode()).hexdigest()[:8]
+            pid = fresh_id(s, "host-update-" + hashlib.sha1(json.dumps([(p['name'], p['new']) for p in pkgs]).encode()).hexdigest()[:8])
             add_pending(s, {"id": pid, "kind": "host-update",
                             "packages": [{k: p[k] for k in ("name", "old", "new", "security")} for p in pkgs[:600]],
                             "summary": f"Update the Proxmox host ({len(pkgs)} package(s), {sum(p['security'] for p in pkgs)} security)",
@@ -4704,7 +4749,8 @@ def cmd_update(mode=None):
         try:
             fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            log("another update run is in progress")
+            event("warn", "The update run did not start: another update (a container, the host or the backup server) is still "
+                          "running. Start it again from the dashboard once that has finished, or it runs at the next scheduled time.")
             return
         started = now_ms()
         node = node_name()
@@ -5104,6 +5150,8 @@ def cmd_ctaction(tid):
                 cmd = {"start": f"pct start {vmid}", "shutdown": f"pct shutdown {vmid} --timeout 120", "reboot": f"pct reboot {vmid} --timeout 120"}[typ]
                 rc, o = ssh(cmd, 300)
                 ok = rc == 0
+                if ok:
+                    keep_stopped(vmid, typ == "shutdown")
                 rc2, stt = ssh(f"pct status {vmid}")
                 out = (o + "\n" if o else "") + stt
         elif typ == "snapshot":
