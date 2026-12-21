@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.27.2"
+VERSION = "1.28.0"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -45,6 +45,9 @@ LOCK_FILE = os.path.join(BASE, ".state.lock")
 UPDATE_LOCK = os.path.join(BASE, ".update.lock")
 LOG_DIR = os.path.join(BASE, "logs")
 CLAUDE = os.path.join(HOME, ".local", "bin", "claude")
+DEFAULT_MODEL = "claude-opus-5-6"           # chat tasks, auto-fix, update review (config "claude_model")
+DEFAULT_MERGE_MODEL = "claude-sonnet-5-6"    # Datacenter merge, no tools (config "claude_merge_model")
+DEFAULT_FALLBACK_MODEL = "claude-sonnet-5-6"  # if the chosen one is overloaded (config "claude_fallback_model")
 SELF = os.path.abspath(__file__)
 DRY = "--dry-run" in sys.argv
 
@@ -235,6 +238,19 @@ def claude(prompt, timeout=1800, kind="task", label="", resume=None, tools=None)
     # tokens on every run and could read or send the owner's mail. Config "claude_mcp": true turns them back on.
     if not CFG.get("claude_mcp"):
         args += ["--strict-mcp-config"]
+    # Pin the model. Left unset, each run took whatever Claude Code picked for the account at that moment, which
+    # drifted between Opus, Sonnet and Fable (Fable runs cost 3-5x as much for the same chat). Ops work over SSH
+    # gets Opus; a merge (no tools, just combining the hosts' answers into one reply) gets Sonnet. The fallback
+    # is used only when the chosen model is overloaded or unavailable. Config keys override each; "" = unpinned.
+    if kind == "merge":
+        model = CFG.get("claude_merge_model", DEFAULT_MERGE_MODEL)
+    else:
+        model = CFG.get("claude_model", DEFAULT_MODEL)
+    if model:
+        args += ["--model", model]
+    fallback = CFG.get("claude_fallback_model", DEFAULT_FALLBACK_MODEL)
+    if fallback and fallback != model:
+        args += ["--fallback-model", fallback]
     if tools is not None:  # "" = no built-in tools at all
         args += ["--tools", tools]
     try:

@@ -55,6 +55,25 @@ class ClaudeArgsTest(unittest.TestCase):
         hl.claude("hello")
         self.assertNotIn("--strict-mcp-config", calls[0])
 
+    def test_models_are_pinned(self):
+        hl, calls = load()
+        hl.claude("hello")
+        hl.claude("merge", kind="merge", tools="")
+        a, m = calls
+        self.assertEqual(a[a.index("--model") + 1], "claude-opus-5-6")
+        self.assertEqual(m[m.index("--model") + 1], "claude-sonnet-5-6")
+        self.assertEqual(a[a.index("--fallback-model") + 1], "claude-sonnet-5-6")
+        self.assertNotIn("--fallback-model", m)  # same as its own model
+
+    def test_config_overrides_and_unpins_models(self):
+        hl, calls = load({"claude_model": "claude-fable-5-2", "claude_merge_model": "", "claude_fallback_model": ""})
+        hl.claude("hello")
+        hl.claude("merge", kind="merge", tools="")
+        a, m = calls
+        self.assertEqual(a[a.index("--model") + 1], "claude-fable-5-2")
+        self.assertNotIn("--model", m)
+        self.assertNotIn("--fallback-model", a + m)
+
 
 if __name__ == "__main__":
     unittest.main()
