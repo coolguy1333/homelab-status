@@ -29,6 +29,8 @@ thumbnail is hidden. A device with no screen lock opens without one, and Account
 
 **Widgets:** Status, Uptime and Updates (Jetpack Glance). They refresh every 15 minutes, from their refresh button, and whenever the app loads. They deliberately show this summary on the home screen without the app lock; tapping one opens the app (lock first) on that page.
 
+**Notifications:** local only (no Firebase). The same 15-minute background check (and the app's own loads) compares the server's answer with what was last seen and posts what is new: sites down and back up, problems, approvals waiting, and warnings (off by default). Turn them on or off in Account > Notifications. The first check after pairing or turning them on only remembers, and nothing is posted while the app is open. The channels are Important (down, problems) and General. Debug builds: `--ez notifyDemo true` posts a sample.
+
 **Phone layout:** bottom navigation (Overview, CTs & VMs, Updates, Uptime, More).
 
 **Tablet or wide-window layout:**

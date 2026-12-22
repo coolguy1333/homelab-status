@@ -15,6 +15,7 @@ import dev.webmgr.homelabstatus.api.J
 import dev.webmgr.homelabstatus.api.ServerAddress
 import dev.webmgr.homelabstatus.api.jsonBody
 import dev.webmgr.homelabstatus.api.seg
+import dev.webmgr.homelabstatus.notify.Notifier
 import dev.webmgr.homelabstatus.widget.Snapshot
 import dev.webmgr.homelabstatus.widget.WidgetSync
 import kotlinx.coroutines.Dispatchers
@@ -114,6 +115,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 r.title?.takeIf { it.isNotBlank() }?.let { siteTitle = it }
                 locked = false // just proved who it is by pairing
                 WidgetSync.schedule(getApplication())
+                Notifier.clearState(getApplication()) // a new pairing starts by only remembering what is there
                 paired = true
                 busy = false
                 // A failed first load (network, a 429...) keeps the fresh pairing: the error shows on the signed-in pages.
@@ -144,6 +146,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         storage.forgetPairing()
         val app = getApplication<Application>()
         WidgetSync.cancel(app)
+        Notifier.clearState(app)
         viewModelScope.launch(Dispatchers.IO) { try { WidgetSync.publish(app, Snapshot.Unpaired) } catch (_: Exception) { } }
         api = null
         paired = false
