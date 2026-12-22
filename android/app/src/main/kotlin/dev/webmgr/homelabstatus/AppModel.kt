@@ -15,6 +15,8 @@ import dev.webmgr.homelabstatus.api.J
 import dev.webmgr.homelabstatus.api.ServerAddress
 import dev.webmgr.homelabstatus.api.jsonBody
 import dev.webmgr.homelabstatus.api.seg
+import dev.webmgr.homelabstatus.widget.Snapshot
+import dev.webmgr.homelabstatus.widget.WidgetSync
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -111,6 +113,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 serverText = base
                 r.title?.takeIf { it.isNotBlank() }?.let { siteTitle = it }
                 locked = false // just proved who it is by pairing
+                WidgetSync.schedule(getApplication())
                 paired = true
                 busy = false
                 // A failed first load (network, a 429...) keeps the fresh pairing: the error shows on the signed-in pages.
@@ -139,6 +142,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Forget the pairing on this phone only (used when the server says the token was revoked). */
     fun unpair(message: String? = null) {
         storage.forgetPairing()
+        val app = getApplication<Application>()
+        WidgetSync.cancel(app)
+        viewModelScope.launch(Dispatchers.IO) { try { WidgetSync.publish(app, Snapshot.Unpaired) } catch (_: Exception) { } }
         api = null
         paired = false
         problem = message
@@ -178,6 +184,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             // Never seen with a device token (an unknown one gets 401 "revoked"), so it keeps the pairing too.
             if (!st["authed"].flag) throw ApiError.Server(200, "The server did not sign this device in. Try again later, or pair again from Settings > Account.")
             status = st; overview = ov; infra = inf
+            // The widgets get the same numbers (no second fetch).
+            val app = getApplication<Application>()
+            viewModelScope.launch(Dispatchers.IO) { try { WidgetSync.fromApp(app, st, ov, inf) } catch (_: Exception) { } }
             st["title"].str?.takeIf { it.isNotBlank() }?.let { siteTitle = it; storage.title = it }
             loadedAt = System.currentTimeMillis(); loadError = null
         } catch (e: Exception) {

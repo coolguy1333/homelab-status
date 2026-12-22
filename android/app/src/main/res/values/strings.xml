@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Homelab Status</string>
+    <string name="widget_status_description">All good or what needs attention, with sites, approvals and agents</string>
+    <string name="widget_uptime_description">Your monitors: down first, with 24-hour uptime</string>
+    <string name="widget_updates_description">Approvals waiting and containers with updates</string>
 </resources>

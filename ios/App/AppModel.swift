@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import WidgetKit
 import UIKit
 
 /// Everything the screens show, and every action they can take.
@@ -157,6 +158,24 @@ final class AppModel: ObservableObject {
     private func clearData() {
         status = .null; overview = .null; infra = .null; schedule = .null; ci = .null; webmanager = .null; servers = .null
         loadedAt = nil; loadError = nil
+        WidgetStore.clear(); widgetShown = nil
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    // MARK: widgets
+
+    private var widgetShown: WidgetSnapshot?
+    /// A widget tapped: the page to show (taken by the tab bar or sidebar).
+    @Published var openPage: String?
+
+    /// Give the widgets what was just loaded; redraw them only when it reads differently.
+    private func feedWidgets() {
+        guard let api else { return }
+        var snap = WidgetSnapshot.make(status: status, overview: overview, infra: infra)
+        WidgetStore.save(snap)
+        WidgetStore.saveLink(api.widgetLink, keepSnapshot: true)
+        snap.at = .distantPast
+        if snap != widgetShown { widgetShown = snap; WidgetCenter.shared.reloadAllTimelines() }
     }
 
     // MARK: loading
@@ -192,6 +211,7 @@ final class AppModel: ObservableObject {
             status = st; overview = ov; infra = inf
             if let t = st.title.str, !t.isEmpty { siteTitle = t }
             loadedAt = Date(); loadError = nil
+            feedWidgets()
         } catch { handle(error) }
     }
 

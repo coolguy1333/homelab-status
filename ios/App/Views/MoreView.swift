@@ -38,6 +38,9 @@ struct MoreView: View {
         case "activity": ActivityView()
         case "logs": LogsView()
         case "servers": ServersView()
+        #if DEBUG
+        case "widgets": WidgetPreviewPage()
+        #endif
         default: AccountView()
         }
     }
@@ -131,3 +134,57 @@ struct BackupsView: View {
         .refreshable { await model.refresh() }
     }
 }
+
+#if DEBUG
+import WidgetKit
+
+/// The simulator used for screenshots cannot place widgets: `-screen widgets` draws them here at their real sizes
+/// (`-wsample YES` with made-up data, else with what the server just said).
+struct WidgetPreviewPage: View {
+    @EnvironmentObject var model: AppModel
+    private var snap: WidgetSnapshot? {
+        if UserDefaults.standard.bool(forKey: "wsample") { return .sample }
+        if UserDefaults.standard.bool(forKey: "wnone") { return nil }
+        return model.loadedAt == nil ? nil : WidgetSnapshot.make(status: model.status, overview: model.overview, infra: model.infra)
+    }
+    private func box<V: View>(_ w: CGFloat, _ h: CGFloat, @ViewBuilder _ v: () -> V) -> some View {
+        v().padding(16).frame(width: w, height: h).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+    private func lockBox<V: View>(_ w: CGFloat, _ h: CGFloat, @ViewBuilder _ v: () -> V) -> some View {
+        v().frame(width: w, height: h).padding(6).background(Color(.systemGray3), in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.white)
+    }
+    var body: some View {
+        let page = UserDefaults.standard.integer(forKey: "wpage")
+        ScrollView {
+            VStack(spacing: 14) {
+                if page == 2 {
+                    box(364, 382) { StatusView(snap: snap, family: .systemLarge) }
+                    box(364, 382) { UptimeWidgetView(snap: snap, family: .systemLarge) }
+                } else if page == 1 {
+                    box(364, 170) { UptimeWidgetView(snap: snap, family: .systemMedium) }
+                    box(364, 170) { UpdatesWidgetView(snap: snap, family: .systemMedium) }
+                    HStack(spacing: 14) {
+                        box(170, 170) { UptimeWidgetView(snap: snap, family: .systemSmall) }
+                        box(170, 170) { UpdatesWidgetView(snap: snap, family: .systemSmall) }
+                    }
+                } else {
+                    HStack(spacing: 14) {
+                        box(170, 170) { StatusView(snap: snap, family: .systemSmall) }
+                        VStack(spacing: 8) {
+                            lockBox(160, 72) { StatusView(snap: snap, family: .accessoryRectangular) }
+                            HStack { lockBox(72, 72) { StatusView(snap: snap, family: .accessoryCircular) }; Spacer() }
+                        }.frame(width: 172)
+                    }
+                    lockBox(300, 22) { StatusView(snap: snap, family: .accessoryInline) }
+                    box(364, 170) { StatusView(snap: snap, family: .systemMedium) }
+                }
+            }
+            .padding(.vertical)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("Widgets")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+#endif

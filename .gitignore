@@ -14,5 +14,8 @@ AGENTS.md
 # Apps: generated projects and build output
 ios/*.xcodeproj/
 ios/App/Info.plist
+ios/Widgets/Info.plist
+ios/App/HomelabStatus.entitlements
+ios/Widgets/HomelabStatusWidgets.entitlements
 ios/build/
 ios/DerivedData/
