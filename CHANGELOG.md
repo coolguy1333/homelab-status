@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.38.0](https://github.com/coolguy1333/homelab-status/compare/v2.37.1...v2.38.0) (2026-12-22)
+
+
+### Features
+
+* add home screen widgets to the ios and android apps ([724be3b](https://github.com/coolguy1333/homelab-status/commit/724be3b468dce57e926ef74f81290872eeecd8d6))
+* add home screen widgets to the ios and android apps ([46a3c75](https://github.com/coolguy1333/homelab-status/commit/46a3c75fe0cb0ef19adda2817070ba9d9ef60587))
+
 ## [2.37.1](https://github.com/coolguy1333/homelab-status/compare/v2.37.0...v2.37.1) (2026-12-22)
 
 
