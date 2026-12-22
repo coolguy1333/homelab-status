@@ -6,6 +6,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      apk_tag:
+        description: "Build the Android app for this existing release tag (e.g. v2.39.2) and attach it"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -26,3 +31,46 @@ jobs:
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+  # The Android app, signed with the release key from the repository secrets, attached to the release
+  # as homelab-status-android-X.Y.Z.apk. Every release is signed with the same key, so a newer one
+  # installs over an older one. Also runnable by hand for an existing tag (workflow_dispatch apk_tag).
+  android-apk:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true' || inputs.apk_tag != ''
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","homelab"]') }}
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.apk_tag != '' && inputs.apk_tag || needs.release-please.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - name: Build the signed APK
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          GRADLE_USER_HOME: ${{ runner.temp }}/gradle
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::error::ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD secrets are not set"; exit 1
+          fi
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$ANDROID_KEYSTORE"
+          cd android
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/homelab-status-android-${TAG#v}.apk"
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "$RUNNER_TEMP/homelab-status-android-${TAG#v}.apk" --clobber -R "$GITHUB_REPOSITORY"

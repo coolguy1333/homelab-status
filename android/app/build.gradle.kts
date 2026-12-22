@@ -19,12 +19,27 @@ android {
             .let { (it.getOrElse(0) { 0 } * 10000) + (it.getOrElse(1) { 0 } * 100) + it.getOrElse(2) { 0 } }
     }
 
+    // Release signing only when the key is handed in from outside (the release workflow decodes it from
+    // repository secrets): ANDROID_KEYSTORE (a .jks file), ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS
+    // (default "homelabstatus"). Without them the release build stays unsigned, as before.
+    val keystore = System.getenv("ANDROID_KEYSTORE")?.takeIf { it.isNotBlank() }?.let { file(it) }
+    signingConfigs {
+        if (keystore != null) {
+            create("release") {
+                storeFile = keystore
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "homelabstatus"
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: storePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            // No signing here: the Play Store upload key lives outside the repo and is set up when publishing.
+            if (keystore != null) signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {
