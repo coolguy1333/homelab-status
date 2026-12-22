@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.39.0](https://github.com/coolguy1333/homelab-status/compare/v2.38.0...v2.39.0) (2026-12-22)
+
+
+### Features
+
+* add notifications to the android app ([0778c21](https://github.com/coolguy1333/homelab-status/commit/0778c21172e42801f6e9200ff4ed650b7095e817))
+* add notifications to the ios and android apps ([a843bb7](https://github.com/coolguy1333/homelab-status/commit/a843bb78039b6d866317a3e8e86fbf9d555e55f1))
+* add notifications to the ios app ([14e0ccd](https://github.com/coolguy1333/homelab-status/commit/14e0ccd1fe916dab796854618c264c0bc94bd742))
+
 ## [2.38.0](https://github.com/coolguy1333/homelab-status/compare/v2.37.1...v2.38.0) (2026-12-22)
 
 
