@@ -159,6 +159,7 @@ final class AppModel: ObservableObject {
         status = .null; overview = .null; infra = .null; schedule = .null; ci = .null; webmanager = .null; servers = .null
         loadedAt = nil; loadError = nil
         WidgetStore.clear(); widgetShown = nil
+        Alerts.reset(); Alerts.schedule()
         WidgetCenter.shared.reloadAllTimelines()
     }
 
@@ -176,6 +177,7 @@ final class AppModel: ObservableObject {
         WidgetStore.saveLink(api.widgetLink, keepSnapshot: true)
         snap.at = .distantPast
         if snap != widgetShown { widgetShown = snap; WidgetCenter.shared.reloadAllTimelines() }
+        Task { await Alerts.take(snap, post: false) }   // the app is open: only remember what was seen
     }
 
     // MARK: loading

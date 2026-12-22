@@ -124,7 +124,9 @@ journalctl -u hl-report -u hl-update -n 50
 Native apps for iPhone, iPad, Android phones and Android tablets: Overview, CTs & VMs (start, shut down, reboot,
 snapshot, back up, update), Updates (approve / deny), Uptime, Backups, Schedule, WebManager, Local CI, Ask agents,
 Activity, Logs and Servers. They talk to your own server and nothing else. Both have home screen widgets
-(Status, Uptime, Updates); these show a short summary outside the app's lock.
+(Status, Uptime, Updates) and optional notifications (sites down, problems, approvals waiting), checked by the
+phone in the background about every 15 minutes or when the system allows; both show a short summary outside the
+app's lock.
 
 Pair one from the dashboard: **Settings → Phone app → Show a pairing code**, then type the site's address and the
 code into the app. The phone gets its own token (revocable in Settings) and never sees a password. Behind

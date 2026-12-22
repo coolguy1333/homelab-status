@@ -23,6 +23,13 @@ page. They need the app group `group.dev.webmgr.homelabstatus` (a re-signed, sid
 found from its provisioning profile). The simulator in a VM cannot place widgets: `-screen widgets` (with
 `-wpage 1`, `-wpage 2` or `-wsample YES`) draws them inside a debug build instead.
 
+**Notifications.** Account > Notifications (off until switched on): sites down and back up, problems, approvals
+waiting, and optionally warnings. There is no push service behind them: when iOS gives the app a background refresh
+it asks the paired server for its summary and announces what is new (`App/Alerts.swift`, logic in
+`App/AlertLogic.swift`). So they are not instant (iOS picks the moments, from 15 minutes to a few hours), they need
+a device paired with a code, and their text shows on the lock screen. Check the logic on a Mac with
+`swiftc -parse-as-library -o /tmp/alert-logic App/JSON.swift Shared/WidgetData.swift App/AlertLogic.swift Tests/alert-logic.swift && /tmp/alert-logic`.
+
 The server side is described in [docs/API.md](../docs/API.md#paired-devices) and
 [docs/CLOUDFLARE_ACCESS.md](../docs/CLOUDFLARE_ACCESS.md#phone-and-tablet-apps).
 

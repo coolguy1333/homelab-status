@@ -66,6 +66,7 @@ struct AccountView: View {
                 Text(model.signInKind == .device ? "Unpairing ends this device's access and takes it off the list in Settings on the dashboard."
                      : "Signing out ends this session on the server.")
             }
+            AlertSettings()
             Section("About") {
                 LabeledContent("App", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
                 LabeledContent("Server version", value: model.status.version.text)
@@ -132,6 +133,45 @@ struct BackupsView: View {
         }
         .navigationTitle("Backups")
         .refreshable { await model.refresh() }
+    }
+}
+
+/// Account > Notifications: what this device announces (App/Alerts.swift).
+struct AlertSettings: View {
+    @EnvironmentObject var model: AppModel
+    @AppStorage("alerts.on") private var on = false
+    @AppStorage("alerts.sites") private var sites = true
+    @AppStorage("alerts.problems") private var problems = true
+    @AppStorage("alerts.approvals") private var approvals = true
+    @AppStorage("alerts.warnings") private var warnings = false
+    @State private var denied = false
+
+    var body: some View {
+        Section {
+            Toggle("Notifications", isOn: $on)
+                .onChange(of: on) { _, now in
+                    guard now else { Alerts.schedule(); return }
+                    Task {
+                        if await Alerts.askPermission() { denied = false; Alerts.schedule() } else { denied = true; on = false }
+                    }
+                }
+            if on {
+                Toggle(Alerts.Kind.sites.title, isOn: $sites)
+                Toggle(Alerts.Kind.problems.title, isOn: $problems)
+                Toggle(Alerts.Kind.approvals.title, isOn: $approvals)
+                Toggle(Alerts.Kind.warnings.title, isOn: $warnings)
+            }
+        } header: {
+            Text("Notifications")
+        } footer: {
+            if denied {
+                Text("Notifications are turned off for this app in the iPhone's Settings. Allow them there, then switch this on.")
+            } else if model.signInKind != .device {
+                Text("Needs a device paired with a code: a password sign-in can't be checked in the background.")
+            } else {
+                Text("This device checks your server in the background when iOS allows it, usually every 15 minutes to a few hours, so these are not instant. They show on the lock screen.")
+            }
+        }
     }
 }
 
