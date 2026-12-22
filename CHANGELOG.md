@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.39.1](https://github.com/coolguy1333/homelab-status/compare/v2.39.0...v2.39.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent:** read active/standby app pairs from config, not a built-in app ([4d74832](https://github.com/coolguy1333/homelab-status/commit/4d74832d3750fb94df8652310d23e724e2f25be3))
+* **agent:** remove owner-specific details from the agent and tests ([81d34d7](https://github.com/coolguy1333/homelab-status/commit/81d34d71ff2ef7bee7fda64c381a57f00fe55a90))
+
 ## [2.39.0](https://github.com/coolguy1333/homelab-status/compare/v2.38.0...v2.39.0) (2026-12-22)
 
 
