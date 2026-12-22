@@ -1,0 +1,45 @@
+# The Xcode project for the iPhone/iPad app, made with XcodeGen (https://github.com/yonaskolb/XcodeGen):
+#   brew install xcodegen && cd ios && xcodegen && open HomelabStatus.xcodeproj
+# Set your team once in Config.xcconfig (DEVELOPMENT_TEAM).
+name: HomelabStatus
+options:
+  bundleIdPrefix: dev.webmgr.homelabstatus
+  deploymentTarget: { iOS: "17.0" }
+  createIntermediateGroups: true
+configFiles:
+  Debug: Config.xcconfig
+  Release: Config.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "2.36.0" # x-release-please-version
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  HomelabStatus:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Assets.xcassets
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Homelab Status
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        ITSAppUsesNonExemptEncryption: false
+        # Homelab servers are often plain http on the LAN (http://192.168.x.x:3000): allow local networking only.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSFaceIDUsageDescription: Homelab Status asks for Face ID each time you open it, so only you can see and control your servers.
+        NSLocalNetworkUsageDescription: Homelab Status connects to your status server when it is on your local network.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.webmgr.homelabstatus
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
