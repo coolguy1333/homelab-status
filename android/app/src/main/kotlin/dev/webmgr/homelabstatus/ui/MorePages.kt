@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -43,7 +44,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.core.content.edit
 import dev.webmgr.homelabstatus.AppModel
+import dev.webmgr.homelabstatus.notify.NotifySettings
+import dev.webmgr.homelabstatus.notify.Notifier
 import dev.webmgr.homelabstatus.BuildConfig
 import dev.webmgr.homelabstatus.api.J
 import dev.webmgr.homelabstatus.api.seg
@@ -83,6 +87,19 @@ private fun MoreRow(p: Page, onClick: () -> Unit) {
 @Composable
 fun AccountPage(model: AppModel, onBack: (() -> Unit)?) {
     var pending by remember { mutableStateOf<Pending?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var notify by remember { mutableStateOf(Notifier.settings(context)) }
+    var permitted by remember { mutableStateOf(Notifier.permitted(context)) }
+    val askPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { permitted = Notifier.permitted(context) }
+    fun change(s: NotifySettings) {
+        val turnedOn = s.any && (s.sites && !notify.sites || s.problems && !notify.problems || s.approvals && !notify.approvals || s.warnings && !notify.warnings)
+        notify = s
+        Notifier.saveSettings(context, s)
+        if (turnedOn && !Notifier.permitted(context) && android.os.Build.VERSION.SDK_INT >= 33)
+            askPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
     PageScaffold("Account", model.refreshing, model::refresh, onBack = onBack) {
         header("Paired")
         group(
@@ -105,6 +122,31 @@ fun AccountPage(model: AppModel, onBack: (() -> Unit)?) {
         }
         footnote("Revoking it on the website (Settings > Phone app) stops this device at once.")
         if (model.noScreenLock) footnote("This device has no screen lock, so the app can't ask for your fingerprint, face or PIN. Set one in Android Settings > Security.")
+        header("Notifications")
+        group(
+            { SwitchRow("Sites down and back up", notify.sites) { change(notify.copy(sites = it)) } },
+            { SwitchRow("Problems", notify.problems) { change(notify.copy(problems = it)) } },
+            { SwitchRow("Approvals waiting", notify.approvals) { change(notify.copy(approvals = it)) } },
+            { SwitchRow("Warnings", notify.warnings) { change(notify.copy(warnings = it)) } },
+        )
+        if (notify.any && !permitted) {
+            item { Spacer(Modifier.height(8.dp)) }
+            card {
+                ActionRow("Allow notifications", Icons.Outlined.NotificationsActive) {
+                    // The system asks only so often; after that the switch is in Android's settings.
+                    val prefs = context.getSharedPreferences("notify", android.content.Context.MODE_PRIVATE)
+                    val asked = prefs.getInt("asked", 0)
+                    if (android.os.Build.VERSION.SDK_INT >= 33 && asked < 2 && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        prefs.edit { putInt("asked", asked + 1) }
+                        askPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    else context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
+                }
+            }
+            footnote("Notifications are not allowed for this app yet, so nothing can be shown.")
+        }
+        footnote("Checked in the background about every 15 minutes, so not instant. Nothing is shown while the app is open.")
         header("About")
         group(
             { LabeledRow("App", BuildConfig.VERSION_NAME) },

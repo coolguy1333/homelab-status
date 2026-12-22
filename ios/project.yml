@@ -38,6 +38,9 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        # Notifications: a background refresh looks for new problems (App/Alerts.swift).
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [dev.webmgr.homelabstatus.refresh]
         # homelabstatus://open/<page>: a tapped widget opens its page. Nothing else is read from such a link.
         CFBundleURLTypes:
           - CFBundleURLName: dev.webmgr.homelabstatus

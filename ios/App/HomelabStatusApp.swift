@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct HomelabStatusApp: App {
@@ -6,12 +7,17 @@ struct HomelabStatusApp: App {
     @StateObject private var lock = AppLock()
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        Alerts.register()
+        UNUserNotificationCenter.current().delegate = AlertTaps.shared
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(model)
                 .environmentObject(lock)
-                .task { await DebugLaunch.apply(to: model) }
+                .task { AlertTaps.shared.open = { model.openPage = $0 }; await DebugLaunch.apply(to: model) }
                 // A tapped widget: homelabstatus://open/<page>. Only the page name is taken, and the lock still asks first.
                 .onOpenURL { url in
                     guard url.scheme == "homelabstatus", url.host == "open", let page = url.pathComponents.last, ["overview", "updates", "uptime"].contains(page) else { return }
@@ -20,7 +26,7 @@ struct HomelabStatusApp: App {
                 // Locked on every start and every return from the background (AppLock.swift). Leaving the app
                 // locks it at once, so the app switcher never shows a page; coming back asks for Face ID.
                 .onChange(of: scenePhase, initial: true) { _, phase in
-                    if phase == .background { lock.lock() }
+                    if phase == .background { lock.lock(); Alerts.schedule() }
                     if phase == .active, lock.locked { Task { await lock.unlock() } }
                     tick()
                 }

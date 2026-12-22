@@ -16,9 +16,10 @@ import dev.webmgr.homelabstatus.Storage
 import dev.webmgr.homelabstatus.api.ApiClient
 import dev.webmgr.homelabstatus.api.ApiError
 import dev.webmgr.homelabstatus.api.J
+import dev.webmgr.homelabstatus.notify.Notifier
 import java.util.concurrent.TimeUnit
 
-/** Keeps the widgets' snapshot fresh: every 15 minutes (with network), on the refresh button, and when the app loads. */
+/** Keeps the widgets' snapshot (and the notifications) fresh: every 15 minutes (with network), on the refresh button, and when the app loads. */
 object WidgetSync {
     private const val PERIODIC = "widget-refresh"
     private const val NOW = "widget-refresh-now"
@@ -45,6 +46,7 @@ object WidgetSync {
     /** Store [s] and redraw every widget. */
     suspend fun publish(context: Context, s: Snapshot) {
         SnapshotStore.save(context, s)
+        try { Notifier.process(context, s) } catch (_: Exception) { }
         StatusWidget().updateAll(context)
         UptimeWidget().updateAll(context)
         UpdatesWidget().updateAll(context)
@@ -52,8 +54,9 @@ object WidgetSync {
 
     /** The app just loaded these: no second fetch needed. */
     suspend fun fromApp(context: Context, status: J, overview: J, infra: J) {
-        if (!hasWidgets(context)) { SnapshotStore.save(context, Snapshot.from(status, overview, infra, System.currentTimeMillis(), SnapshotStore.load(context))); return }
-        publish(context, Snapshot.from(status, overview, infra, System.currentTimeMillis(), SnapshotStore.load(context)))
+        val s = Snapshot.from(status, overview, infra, System.currentTimeMillis(), SnapshotStore.load(context))
+        if (!hasWidgets(context)) { SnapshotStore.save(context, s); try { Notifier.process(context, s) } catch (_: Exception) { }; return }
+        publish(context, s)
     }
 
     suspend fun hasWidgets(context: Context): Boolean {
@@ -77,6 +80,7 @@ object WidgetSync {
             publish(context, Snapshot.from(status, overview, infra, System.currentTimeMillis(), previous))
         } catch (e: ApiError.NotPaired) {
             storage.forgetPairing()
+            Notifier.clearState(context)
             publish(context, Snapshot.Unpaired)
         } catch (e: Exception) {
             val old = if (previous.paired) previous else Snapshot(paired = true, title = storage.title ?: "Homelab Status")

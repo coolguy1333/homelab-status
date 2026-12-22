@@ -84,6 +84,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        dev.webmgr.homelabstatus.notify.Notifier.foreground = true
         if (!model.paired) return
         val can = BiometricManager.from(this).canAuthenticate(authenticators)
         if (can == BiometricManager.BIOMETRIC_SUCCESS) {
@@ -98,6 +99,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        dev.webmgr.homelabstatus.notify.Notifier.foreground = false
         if (model.paired && !authenticating && !isChangingConfigurations) model.locked = true
     }
 
@@ -151,6 +153,22 @@ class MainActivity : FragmentActivity() {
             if (code != null && !(model.paired && model.serverBase == dev.webmgr.homelabstatus.api.ServerAddress.normalize(server))) {
                 if (model.paired) model.unpair()
                 model.pair(code)
+            }
+        }
+        // notifyDemo=true: pretends the first site that is up went down and a new problem appeared, and posts that.
+        if (x.getBoolean("notifyDemo", false)) {
+            val app = applicationContext
+            kotlin.concurrent.thread {
+                val base = dev.webmgr.homelabstatus.widget.SnapshotStore.load(app)
+                val n = dev.webmgr.homelabstatus.notify.Notifier
+                n.clearState(app)
+                n.process(app, base, forcePost = true) // first run: only remembers
+                val up = base.monitors.firstOrNull { !it.paused && it.status == "up" }
+                n.process(app, base.copy(
+                    monitors = base.monitors.map { if (it == up) it.copy(status = "down") else it },
+                    attention = base.attention + dev.webmgr.homelabstatus.widget.Snapshot.Line("error", "Demo problem 1 seen 3 min ago"),
+                    approvals = base.approvals + 1,
+                ), forcePost = true)
             }
         }
         x.getString("pinWidget")?.let { w ->

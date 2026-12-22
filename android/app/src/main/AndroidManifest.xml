@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- allowBackup off: the device token must never leave the phone in a backup (it is also encrypted with a
          key that only this phone's keystore holds). Plain http is allowed (network_security_config) because many
