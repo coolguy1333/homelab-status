@@ -934,7 +934,9 @@ async function handleApi(req, res, url) {
       const { monitor, errors } = validateMonitor(body, current);
       if (errors.length) return send(res, 400, { error: errors.join('. ') });
       monitor.updatedAt = Date.now();
-      if ('paused' in body) delete monitor.pausedBy;   // paused or unpaused by hand: WebManager no longer unpauses it
+      // Paused or unpaused by hand: WebManager no longer unpauses it. (The form sends `paused` with every edit, so
+      // only a real change counts: renaming a monitor must not strand it paused.)
+      if ('paused' in body && Boolean(monitor.paused) !== Boolean(current.paused)) delete monitor.pausedBy;
       const targetChanged = monitor.type !== current.type || monitor.target !== current.target || monitor.port !== current.port;
       const pausedNow = monitor.paused && !current.paused;
       store.monitors[at] = monitor;
@@ -1015,9 +1017,9 @@ async function handleApi(req, res, url) {
     const spans = { '6h': 6 * 3600e3, '24h': 24 * 3600e3, '7d': 7 * 24 * 3600e3 };
     const time = v => (/^\d{10,15}$/.test(v) ? Number(v) : Date.parse(v));   // ISO 8601 or ms since 1970
     let from = q.get('from') ? time(q.get('from')) : now;
+    if (Number.isFinite(from)) from = Math.max(from, now - 864e5);   // before the default `to`, so an old `from` still gets a window
     let to = q.get('to') ? time(q.get('to')) : from + (spans[q.get('range')] || spans['24h']);
-    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return send(res, 400, { error: 'from/to must be ISO 8601 times or ms since 1970, to after from' });
-    from = Math.max(from, now - 864e5);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return send(res, 400, { error: 'from/to must be ISO 8601 times or ms since 1970, to after from (and from no more than a day ago)' });
     to = Math.min(to, from + 8 * 864e5);
     const view = scheduleView({ from, to, frequent: q.get('frequent') === '1' });
     // Commands can hold more than a schedule (paths, hosts, users): only for people who may control things.
@@ -1214,9 +1216,8 @@ server.listen(PORT, HOST, () => {
   if (connector) console.log(`Claude connector: ${PUBLIC_URL}/mcp${m.password ? ' (connect while signed in with the admin password)' : m.cloudflare ? '' : ' (needs Cloudflare Access to connect)'}`);
   if (auth.generated) {
     console.log('');
-    console.log('  An API token (ADMIN_PASSWORD) was generated for you:');
-    console.log(`    ${auth.password}`);
-    console.log(`  It is saved in ${auth.source}. Set ADMIN_PASSWORD to use your own.`);
+    console.log('  An API token (ADMIN_PASSWORD) was generated for you.');
+    console.log(`  It is saved in ${auth.source} (not shown here, so it stays out of the logs). Set ADMIN_PASSWORD to use your own.`);
     console.log('');
   } else {
     console.log(`API token (ADMIN_PASSWORD) source: ${auth.source}`);

@@ -19,7 +19,7 @@ Uptime Monitor needs only **Node.js 18 or newer**. Everything it stores lives in
 ```bash
 cd uptime-monitor
 docker compose up -d
-docker compose logs uptime-monitor     # admin password is printed here on first run
+docker compose exec uptime-monitor cat /data/admin-password.txt   # the admin password generated on first run
 ```
 
 Open `http://<server-ip>:3000`.

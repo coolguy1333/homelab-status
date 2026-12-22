@@ -149,3 +149,12 @@ test('backup server update actions only go to the agent that manages it', () => 
   assert.throws(() => infra.addAction('agent2', 'pbs-update-all', null, 'admin'), /does not manage the backup server/);
   assert.throws(() => infra.addAction('agent1', 'pbs-update-all', null, 'admin'), /already queued/);
 });
+
+test('a core server "named" __proto__ stays an ordinary entry and never reaches Object.prototype', () => {
+  const infra = fresh();
+  infra.trackCore('agent1', [{ name: '__proto__', ip: 'X', role: 'primary', ok: true }, { name: 'pve1', ip: '10.0.0.1', role: 'host', ok: true }], Date.now());
+  assert.strictEqual({}.ip, undefined);
+  assert.strictEqual({}.role, undefined);
+  assert.strictEqual(infra.checks.core.pve1.ip, '10.0.0.1');
+  assert.ok(Object.hasOwn(infra.checks.core, '__proto__'));
+});

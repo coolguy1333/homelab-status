@@ -324,6 +324,7 @@ const Dash = (() => {
         const cells = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
         const body = rows.filter(r => !/^\s*\|[\s:|-]+\|\s*$/.test(r));
         const [head, ...rest] = body;
+        if (!head) continue;
         out.push(`<div class="table-wrap"><table class="mdt"><thead><tr>${cells(head).map(c => `<th>${mdInline(c)}</th>`).join('')}</tr></thead><tbody>${rest.map(r => `<tr>${cells(r).map(c => `<td>${mdInline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
         continue;
       }
@@ -341,7 +342,7 @@ const Dash = (() => {
         continue;
       }
       const para = [];
-      while (i < lines.length && lines[i].trim() && !/^\s*(#{1,6}\s|```|\||([-*+]|\d+[.)])\s+)/.test(lines[i])) para.push(lines[i++].trim());
+      while (i < lines.length && lines[i].trim() && !/^\s*(#{1,6}\s|```|\|.*\|\s*$|([-*+]|\d+[.)])\s+)/.test(lines[i])) para.push(lines[i++].trim());
       if (para.length) out.push(`<p>${para.map(mdInline).join('<br>')}</p>`);
       else i++;
     }
@@ -600,16 +601,16 @@ const Dash = (() => {
         <div class="pbs-col">
           <div class="host-meters"><div class="kv"><span>${esc(p.datastore || 'Datastore')}</span>${meter(p.used, p.total)}</div></div>
           <div class="pbs-stats">
-            <div><b>${p.count ?? '—'}</b><span>backups</span></div>
-            <div><b>${p.guests ?? '—'}</b><span>guests</span><span class="muted">${p.containers || 0} CT · ${p.vms || 0} VM</span></div>
-            <div><b>${p.last24h ?? '—'}</b><span>in last 24 h</span></div>
-            <div><b class="${p.verifyFailed ? 'pct-bad' : verPct === 100 ? 'pct-good' : ''}">${verPct == null ? '—' : `${verPct}%`}</b><span>verified</span>${p.verifyFailed ? `<span class="pct-bad">${p.verifyFailed} failed</span>` : ''}</div>
+            <div><b>${esc(p.count ?? '—')}</b><span>backups</span></div>
+            <div><b>${esc(p.guests ?? '—')}</b><span>guests</span><span class="muted">${esc(p.containers || 0)} CT · ${esc(p.vms || 0)} VM</span></div>
+            <div><b>${esc(p.last24h ?? '—')}</b><span>in last 24 h</span></div>
+            <div><b class="${p.verifyFailed ? 'pct-bad' : verPct === 100 ? 'pct-good' : ''}">${verPct == null ? '—' : `${verPct}%`}</b><span>verified</span>${p.verifyFailed ? `<span class="pct-bad">${esc(p.verifyFailed)} failed</span>` : ''}</div>
           </div>
           <div class="meta">
             <span>Newest <b>${p.last ? esc(ago(p.last)) : '—'}</b></span>
             <span>Oldest <b>${p.oldest ? esc(new Date(p.oldest).toLocaleDateString()) : '—'}</b></span>
             <span>Free <b>${p.avail ? bytes(p.avail) : '—'}</b></span>
-            ${p.staleGuests ? `<span class="pct-warn">${p.staleGuests} guest(s) with no backup in 3 days</span>` : ''}
+            ${p.staleGuests ? `<span class="pct-warn">${esc(p.staleGuests)} guest(s) with no backup in 3 days</span>` : ''}
           </div>
           ${d ? `<div class="pbs-sub">Server</div><div class="host-meters">
             <div class="kv"><span>CPU</span>${cpuMeter(d.cpu)}</div>
@@ -1783,7 +1784,7 @@ const Dash = (() => {
     const pre = busy.filter(b => !/^the backups/.test(b.what));
     return `<div class="plan-f plan-pbs"><div class="plan-k">Backup server jobs${pbs.store ? ` on ${esc(pbs.store)}` : ''}</div>
       <p class="muted small">While the plan is on, the agent times these so none runs during a plan backup, a host's pre-update backups or another of them. Lengths are the longest of each job's last 14 runs plus a margin${pbs.backupLen ? `; a backup run is given ${pbs.backupLen} min` : ''}${pre.length ? `, ${esc(pre.map(b => `${b.what} ${b.len} min`).join(', '))}` : ''}. A job only moves when its time clashes. Jobs on other datastores are never changed, and nothing is deleted.</p>
-      ${rows ? `<div class="table-wrap"><table class="ctable"><thead><tr><th>Job</th><th>Schedule</th><th>Keeps free</th><th>Now</th><th>Your time</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+      ${rows ? `<div class="table-wrap"><table class="ctable ct-planpbs"><thead><tr><th>Job</th><th>Schedule</th><th>Keeps free</th><th>Now</th><th>Your time</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
       ${backups.length ? `<div class="muted small">Plan backups: ${esc(backups.map(b => b.what.replace('the backups at ', '')).join(', '))}.</div>` : ''}
       ${(pbs.notes || []).map(n => `<div class="muted small">${esc(n)}</div>`).join('')}</div>`;
   }

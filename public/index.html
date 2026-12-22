@@ -68,7 +68,7 @@
       <section class="view" data-view="servers" hidden><div id="v-servers"></div></section>
 
       <section class="view" data-view="uptime" hidden>
-        <div class="page-head"><h2>Uptime</h2><p class="muted">Public sites are checked from the internet by this server. Internal services are checked on the LAN by the agents.</p></div>
+        <div class="page-head"><div><h2>Uptime</h2><p class="muted">Public sites are checked from the internet by this server. Internal services are checked on the LAN by the agents.</p></div></div>
         <section id="overall" class="overall" aria-live="polite">
           <div class="overall-dot"></div>
           <div>
@@ -156,7 +156,7 @@
           <input name="keyword" maxlength="200" placeholder="Text the page must contain">
         </label>
         <div class="checks span2">
-          <label class="check" data-show="http"><input type="checkbox" name="invertKeyword"> Keyword must be <b>absent</b></label>
+          <label class="check" data-show="http"><input type="checkbox" name="invertKeyword"> <span>Keyword must be <b>absent</b></span></label>
           <label class="check" data-show="http"><input type="checkbox" name="followRedirects" checked> Follow redirects</label>
           <label class="check" data-show="http"><input type="checkbox" name="ignoreTls"> Ignore TLS/SSL errors</label>
           <label class="check"><input type="checkbox" name="paused"> Paused</label>
