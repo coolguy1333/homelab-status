@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.39.2](https://github.com/coolguy1333/homelab-status/compare/v2.39.1...v2.39.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* visual polish in the iOS and Android apps ([640b985](https://github.com/coolguy1333/homelab-status/commit/640b9850bc679bba0d9c4bfa7f03a2e9931bd0d0))
+
 ## [2.39.1](https://github.com/coolguy1333/homelab-status/compare/v2.39.0...v2.39.1) (2026-12-22)
 
 
