@@ -40,6 +40,7 @@ the same domain (an application can list several):
 | `api/agent/` | the connector agents' reports (they use their own `AGENT_TOKENS`) |
 | `api/health` | health checks, um-update |
 | `api/peer-status` | other status servers (`PEER_TOKEN`) |
+| `api/app/` | the phone and tablet apps, paired with a code (each has its own device token, see [Phone and tablet apps](#phone-and-tablet-apps)) |
 | `mcp` | Claude's connector (OAuth access token, see [Claude connector](CONFIGURATION.md#claude-connector-mcp)) |
 | `oauth/token`, `oauth/register` | Claude's connector |
 | `.well-known/` | Claude's connector (OAuth discovery) |
@@ -68,6 +69,25 @@ tags can be listed comma-separated (e.g. one Access application per hostname). I
 
 **Log out** in the dashboard goes to `/cdn-cgi/access/logout`, which ends the Access session.
 
+## Phone and tablet apps
+
+The iPhone, iPad and Android apps (`ios/`, `android/`) can't show Cloudflare's sign-in on every request the way a
+browser does, so they are **paired**: signed in on the dashboard (through Access, as always), open **Settings →
+Phone app → Show a pairing code**, and enter the site's address and the code in the app (8 characters, 10 minutes,
+one use). The app gets its own device token and calls the API under `api/app/`, so that path must be in the Bypass
+application above.
+
+What the bypass means: under `api/app/` Cloudflare checks nothing, the server checks the device token. So:
+
+- A paired device keeps working without a new Access sign-in (no MFA prompt, no session length), until it is
+  revoked in Settings, not used for 90 days, or the person who paired it is taken out of `ADMIN_EMAILS`. Someone
+  you remove from the **Access policy** only keeps their paired devices: revoke them in Settings too.
+- A device can do what the person who paired it could do then and still can now, never more. It can't make
+  pairing codes or see other devices.
+- Every new pairing is sent to your notification webhooks and email ("New device paired"), so a device you didn't
+  pair doesn't go unnoticed.
+- Wrong tokens and codes are rate limited per address; codes are single use and short lived.
+
 ## Bots and Claude
 
 Cloudflare's **Block AI Bots** and **Bot Fight Mode** block Claude's connector (it calls `/mcp`, `/oauth/token`
@@ -83,5 +103,6 @@ WAF → Tools) that *Allow* Anthropic's outbound ranges **160.79.104.0/21** and 
 | Signed in, but the dashboard says "View only" and actions answer 403 | Your email isn't in `ADMIN_EMAILS`, or `ADMIN_EMAILS` is empty (the startup log warns). Set it and restart. Scripts using the API token need `CONTROL_API_TOKEN=1`. |
 | Log: `Could not load Cloudflare Access keys` | The app can't reach `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`. It needs outbound HTTPS. |
 | Agents stopped reporting after turning on Access | Add the `api/agent/` bypass (step 2). |
+| The app says the pairing code can't be checked, or shows a Cloudflare sign-in page | Add the `api/app/` bypass (step 2). |
 | Claude: "couldn't connect" / 403 from Cloudflare | Missing bypass for `mcp`, `oauth/token`, `oauth/register` or `.well-known/`, or Bot Fight Mode / Block AI Bots (see above). |
 | The Approve page says it didn't get an Access sign-in | `oauth/authorize` is bypassed (or not covered by the Access application). |

@@ -28,6 +28,7 @@ const { backupView } = require('./lib/backups');
 const { OAuthStore, DEFAULT_REDIRECTS } = require('./lib/oauth');
 const { Connector } = require('./lib/connector');
 const { createTools } = require('./lib/mcp');
+const { DeviceStore } = require('./lib/devices');
 const { WebManagerFeed, monitorMatches } = require('./lib/webmanager');
 const { CIBroker } = require('./lib/cibroker');
 const { LocalCI, ciOrgsFromEnv } = require('./lib/ci');
@@ -172,20 +173,28 @@ ci.onPoll = () => ciBroker.tick();
 if (!webmanager.enabled && (process.env.WEBMANAGER_STATUS_URLS || process.env.WEBMANAGER_STATUS_TOKEN)) {
   console.warn('[webmanager] Set both WEBMANAGER_STATUS_URLS and WEBMANAGER_STATUS_TOKEN to show WebManager\'s status feed (one of them is missing, so it stays off).');
 }
+// What the Claude connector's tools answer; GET /api/overview (the iPhone app's first page) uses the same overview.
+const tools = createTools({
+  store, infra, webmanager, ci, ciBroker, version: VERSION, umHaUrl: UM_HA_URL, schedule: opts => scheduleView(opts),
+  // The connector's user (from its access token) sees commands only if they could control things on the dashboard.
+  canSeeCommands: who => Boolean(who && auth.isAllowedGrant(who.email) && (auth.mode === 'password' || auth.admins.length > 0)),
+});
 let oauth = null, connector = null;
 if (MCP_ENABLED && !PUBLIC_URL) console.warn('[mcp] The Claude connector needs PUBLIC_URL (its OAuth issuer and /mcp address): it is off until PUBLIC_URL is set.');
 if (MCP_ENABLED && PUBLIC_URL) {
   oauth = new OAuthStore(DATA_DIR, { redirectAllowlist: MCP_REDIRECT_ALLOWLIST, isAllowed: email => auth.isAllowedGrant(email) });
   connector = new Connector({
     publicUrl: PUBLIC_URL, auth, oauth, version: VERSION,
-    tools: createTools({
-      store, infra, webmanager, ci, ciBroker, version: VERSION, umHaUrl: UM_HA_URL, schedule: opts => scheduleView(opts),
-      // The connector's user (from its access token) sees commands only if they could control things on the dashboard.
-      canSeeCommands: who => Boolean(who && auth.isAllowedGrant(who.email) && (auth.mode === 'password' || auth.admins.length > 0)),
-    }),
+    tools,
     clientIp: req => clientIp(req), isSecure: req => isSecure(req),
   });
 }
+// Phones and tablets paired with a code from Settings (POST /api/app/pair, then the API under /api/app/...).
+const devices = new DeviceStore(DATA_DIR, {
+  auth,
+  // Every new pairing is announced: a device is a long-lived way in, so its owner should hear about it.
+  onPair: d => notifier.emit({ event: 'device_paired', status: 'info', title: `📱 New device paired: ${d.name}`, description: `${d.by} paired "${d.name}" (${d.platform})${d.canControl ? '' : ', view only'}.`, next: 'Not you? Revoke it in Settings > Phone app on the dashboard.', time: new Date().toISOString() }),
+});
 const peerHub = new PeerHub(store, {
   urls: PEER_URLS,
   token: PEER_TOKEN,
@@ -717,13 +726,41 @@ function serveStatic(req, res, pathname) {
 
 async function handleApi(req, res, url) {
   const method = req.method;
-  const p = url.pathname.replace(/\/+$/, '') || '/';
+  let p = url.pathname.replace(/\/+$/, '') || '/';
   // Ids in paths become object keys (chats, agents, logs): "__proto__", "constructor" and friends never name one.
   if (/\/(__[a-z]*__?|constructor|prototype)(\/|$)/i.test(p)) return send(res, 404, { error: 'Not found' });
+
+  // ---- paired phones and tablets (lib/devices.js)
+  // The app trades its pairing code for a device token here. No sign-in: the code is the proof.
+  if (p === '/api/app/pair' && method === 'POST') {
+    if (!/^application\/json/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'Content-Type must be application/json' });
+    const body = await readBody(req, 4096);
+    try {
+      const r = devices.pair(body.code, { name: body.name, platform: body.platform }, clientIp(req));
+      return send(res, 200, { token: r.token, device: r.device, title: store.settings.title, version: VERSION });
+    } catch (err) {
+      if (!err.status) throw err;
+      return send(res, err.status, { error: err.message });
+    }
+  }
+  // /api/app/<path> is /api/<path> for a paired device: same answers, same rules, signed in by its token. The paths
+  // that have their own credentials or make new sign-ins are not reachable this way.
+  let deviceUser = null;
+  if (p.startsWith('/api/app/')) {
+    const found = devices.check(req, clientIp(req));
+    // revoked: true is the only answer that tells the app to forget its token. A lockout or a pairer who is
+    // (for now) not allowed in must not cost the phone its pairing.
+    if (!found.user) return send(res, found.status, { error: found.error, revoked: found.revoked === true });
+    deviceUser = found.user;
+    // The app's "Unpair this device": takes it off the list too.
+    if (p === '/api/app/self' && method === 'DELETE') { devices.revoke(deviceUser.deviceId); return send(res, 200, { ok: true }); }
+    p = `/api/${p.slice('/api/app/'.length)}`;
+    if (/^\/api\/(app|agent|auth|devices|peer-status|oauth|export|import)(\/|$)/.test(p)) return send(res, 404, { error: 'Not found' });
+  }
   // /api/peer-status has its own token. Its Authorization header is not an admin credential, so it
   // must not be tried as one (that would count every peer poll as a failed admin-password guess).
   // Agent reports carry an agent token, not an admin credential: don't try it as one either.
-  const user = p === '/api/peer-status' || p.startsWith('/api/agent/') ? null : auth.user(req, clientIp(req));
+  const user = deviceUser || (p === '/api/peer-status' || p.startsWith('/api/agent/') ? null : auth.user(req, clientIp(req)));
   const authed = Boolean(user);
   const needAuth = () => { if (!authed) { send(res, 401, { error: 'Login required' }); return true; } return false; };
   // Anything that changes more than the monitors: agent work (runs as root on the Proxmox hosts), approvals,
@@ -1001,6 +1038,35 @@ async function handleApi(req, res, url) {
 
   // Everything else about the infrastructure is for signed-in admins only, even on a public dashboard:
   // it names hosts, containers and IPs, and lets you send the agents work.
+  // Settings > Phone app: a pairing code for the person signed in, the paired devices, and Revoke.
+  if (p === '/api/devices/code' && method === 'POST') {
+    if (needAuth() || needJson()) return;
+    if (!devices.canPair(user)) return send(res, 403, { error: 'Sign in on the dashboard yourself to pair a device (the API token and paired devices can\'t).' });
+    try { return send(res, 200, devices.createCode(user)); } catch (err) { if (!err.status) throw err; return send(res, err.status, { error: err.message }); }
+  }
+  if (p === '/api/devices' && method === 'GET') {
+    if (needAuth()) return;
+    // Your own devices; everyone's when you may control (their names and who paired them are not for every viewer).
+    const mine = d => devices.canPair(user) && d.by === (user.email || user.name);
+    return send(res, 200, { devices: devices.list().filter(d => canControl || mine(d)), canPair: devices.canPair(user) });
+  }
+  const deviceMatch = p.match(/^\/api\/devices\/(d[a-f0-9]{16})$/);
+  if (deviceMatch && method === 'DELETE') {
+    if (needAuth()) return;
+    // Your own devices, or anyone's when you may control.
+    const row = devices.list().find(d => d.id === deviceMatch[1]);
+    if (!row) return send(res, 404, { error: 'Device not found' });
+    if (!canControl && !(devices.canPair(user) && row.by === (user.email || user.name))) return send(res, 403, { error: 'Only the person who paired it, or someone who may control, can revoke a device.' });
+    devices.revoke(row.id);
+    return send(res, 200, { ok: true });
+  }
+
+  // The Overview page's needs-attention list and counts, worked out on the server (the iPhone app's first page).
+  if (p === '/api/overview' && method === 'GET') {
+    if (needAuth()) return;
+    return send(res, 200, await tools.find(t => t.name === 'get_overview').run({}, null));
+  }
+
   if (p === '/api/infra' && method === 'GET') {
     if (needAuth()) return;
     const agents = infra.summary();
@@ -1161,6 +1227,9 @@ async function handleApi(req, res, url) {
 const server = http.createServer(async (req, res) => {
   let url;
   try { url = new URL(req.url, 'http://localhost'); } catch { return send(res, 400, 'Bad request'); }
+  // No dot segments or backslashes in a path, encoded or not: the URL parser would fold "/api/app/../settings"
+  // into "/api/settings" after a proxy (Cloudflare Access's bypass for api/app/) matched the path as written.
+  if (/(^|[/\\]|%2f|%5c)(\.|%2e){1,2}([/\\?#]|%2f|%5c|$)|\\|%5c/i.test(String(req.url).split('?')[0])) return send(res, 400, 'Bad request');
   try {
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
     if (connector && await connector.handle(req, res, url)) return;
@@ -1232,6 +1301,7 @@ function shutdown(signal) {
   scheduler.stop();
   peerHub.stop();
   infra.stop();
+  devices.flush();
   webmanager.stop();
   ci.stop();
   ciBroker.wake();
