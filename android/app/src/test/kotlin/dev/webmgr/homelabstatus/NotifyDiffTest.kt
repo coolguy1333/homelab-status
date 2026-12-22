@@ -48,10 +48,10 @@ class NotifyDiffTest {
 
     @Test fun warningsOffByDefaultButTracked() {
         val s0 = NotifyDiff.diff(null, snap(), on, true).second
-        val (n1, s1) = NotifyDiff.diff(s0, snap(lines = listOf(Line("warn", "GOD needs a reboot"))), on, true)
+        val (n1, s1) = NotifyDiff.diff(s0, snap(lines = listOf(Line("warn", "pve1 needs a reboot"))), on, true)
         assertTrue(n1.isEmpty()); assertEquals(1, s1.warnings.size)
         // switched on later: what was already there is not announced
-        assertTrue(NotifyDiff.diff(s1, snap(lines = listOf(Line("warn", "GOD needs a reboot"))), on.copy(warnings = true), true).first.isEmpty())
+        assertTrue(NotifyDiff.diff(s1, snap(lines = listOf(Line("warn", "pve1 needs a reboot"))), on.copy(warnings = true), true).first.isEmpty())
         assertEquals(1, NotifyDiff.diff(s0, snap(lines = listOf(Line("warn", "w"))), on.copy(warnings = true), true).first.size)
     }
 

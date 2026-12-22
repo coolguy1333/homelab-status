@@ -13,8 +13,8 @@ SRC = os.path.join(HERE, "..", "..", "agent", "hl_agent.py")
 RESOURCES = [
     {"type": "node", "id": "node/pve1", "node": "pve1", "cpu": 0.45},
     {"type": "node", "id": "node/pve2", "node": "pve2", "cpu": 0.55},
-    {"type": "lxc", "id": "lxc/200", "vmid": 200, "node": "pve1", "cpu": 0.05},
-    {"type": "lxc", "id": "lxc/203", "vmid": 203, "node": "pve2", "cpu": 0.01},
+    {"type": "lxc", "id": "lxc/100", "vmid": 100, "node": "pve1", "cpu": 0.05},
+    {"type": "lxc", "id": "lxc/103", "vmid": 103, "node": "pve2", "cpu": 0.01},
     {"type": "qemu", "id": "qemu/900", "vmid": 900, "node": "pve1", "cpu": 0.08},
     {"type": "storage", "id": "storage/pve1/local", "node": "pve1"},
 ]
@@ -35,7 +35,7 @@ class ClusterCpu(unittest.TestCase):
         calls = []
         hl.ssh_json = lambda cmd, timeout=60: calls.append(cmd) or RESOURCES
         m = hl.cluster_cpu("pve1")
-        self.assertEqual(m, {("node", "pve1"): 0.45, ("lxc", 200): 0.05, ("qemu", 900): 0.08})
+        self.assertEqual(m, {("node", "pve1"): 0.45, ("lxc", 100): 0.05, ("qemu", 900): 0.08})
         hl.cluster_cpu("pve1")
         self.assertEqual(len(calls), 1, "cached between collect() and collect_vms()")
 
@@ -51,7 +51,7 @@ class ClusterCpu(unittest.TestCase):
         hl = load()
         answers = {
             "/status": {"cpu": 0, "memory": {"total": 8, "used": 2}, "pveversion": "pve-manager/9.3.1"},
-            "/storage": [], "/lxc": [{"vmid": 200, "name": "Agent1", "status": "running", "cpu": 0}],
+            "/storage": [], "/lxc": [{"vmid": 100, "name": "Agent1", "status": "running", "cpu": 0}],
             "/cluster/resources": RESOURCES,
         }
         hl.node_name = lambda: "pve1"

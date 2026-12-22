@@ -4,7 +4,7 @@ const { attention } = require('../lib/overview');
 
 const agent = (pending, report = {}) => ({
   name: 'c1', configured: true, online: true, receivedAt: Date.now(), decisions: {},
-  report: { host: { node: 'GOD', rebootRequired: true }, pending, ...report },
+  report: { host: { node: 'pve1', rebootRequired: true }, pending, ...report },
 });
 const run = agents => attention({ agents, services: [], core: [], servers: null, monitors: [] });
 

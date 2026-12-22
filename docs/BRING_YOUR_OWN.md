@@ -102,6 +102,7 @@ optional; leave a key out and its feature (and its part of `CLAUDE.md`) is left 
 | `pbs.token_id`, `pbs.secret`, `pbs.fingerprint` | A read-only PBS API token, for the backup details on the Backups page. |
 | `pbs_updates` | `true` on exactly one agent: that agent also handles the backup server's package updates (it needs root SSH to it). |
 | `ha_pairs` | Your high-availability pairs, one bullet each in `CLAUDE.md` so the agent doesn't "fix" a stopped replica. An entry is a string (a plain bullet) or `{name, about?, status_site?, text}`. Empty = no HA section. |
+| `standby_markers` | Active/standby apps of your own (not `um-ha`/`wm-ha`) that the nightly update must treat as an HA pair: `[{"name": "myapp", "file": "/etc/myapp/peer", "health": "http://{ip}:8080/api/health"}]`. `file` is a file inside each container whose first line is the partner's IP; while it exists, the container is only updated when the partner answers `health` (200) or is at least up (SSH port open). `health` is optional. Empty = none. |
 | `status_url` | The status site's address, shown with the pair that has `"status_site": true`. |
 | `exclude_vmids` | Containers the agent never updates or restarts. |
 | `keep_snapshots` | Automatic update snapshots kept per container (default 3). |

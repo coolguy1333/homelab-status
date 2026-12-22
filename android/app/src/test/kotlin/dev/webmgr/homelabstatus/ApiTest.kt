@@ -94,7 +94,7 @@ class ApiTest {
     @Test fun buildsAppUrls() {
         val api = ApiClient("http://10.0.2.2:18765/", "t", Fake(HttpResponse(200, null, "{}")))
         assertEquals("http://10.0.2.2:18765/api/app/status", api.appUrl("status"))
-        assertEquals("http://10.0.2.2:18765/api/app/infra/connector1/logs", api.appUrl("/infra/connector1/logs"))
+        assertEquals("http://10.0.2.2:18765/api/app/infra/agent1/logs", api.appUrl("/infra/agent1/logs"))
         val sub = ApiClient("https://example.com/status/", "t", Fake(HttpResponse(200, null, "{}")))
         assertEquals("https://example.com/status/api/app/pair", sub.appUrl("pair"))
         assertEquals("a%20b%2Fc", seg("a b/c"))
@@ -122,8 +122,8 @@ class ApiTest {
         assertEquals("{}", f.sent[0].body)
         api.call("PUT", "monitors/abc", jsonBody("paused" to true))
         assertEquals("""{"paused":true}""", f.sent[1].body)
-        api.call("POST", "infra/x/actions", jsonBody("type" to "reboot", "vmid" to 214))
-        assertEquals("""{"type":"reboot","vmid":214}""", f.sent[2].body)
+        api.call("POST", "infra/x/actions", jsonBody("type" to "reboot", "vmid" to 114))
+        assertEquals("""{"type":"reboot","vmid":114}""", f.sent[2].body)
     }
 
     @Test fun pairingSendsCodeNameAndPlatformWithoutToken() {

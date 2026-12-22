@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.29.0"
+VERSION = "1.30.0"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
@@ -2683,7 +2683,7 @@ def vm_ips(vms):
         rc, out = ssh("ip -4 neigh show", 20, stdout_only=True)
         neigh = parse_neigh(out if rc == 0 else "")
         if any(not any(m in neigh for m in v["macs"]) for v in need):
-            # Linux bridges only: vmbr* and SDN vnets (e.g. the challenge zone's ch001), not uplinks or tunnels.
+            # Linux bridges only: vmbr* and SDN vnets (e.g. a zone's vnet1), not uplinks or tunnels.
             rc, addrs = ssh("ip -4 -o addr show type bridge", 20, stdout_only=True)
             cmd = bridge_sweep_cmd(addrs) if rc == 0 else None
             if cmd:
@@ -4934,17 +4934,33 @@ def update_lease(what, wait_s, ttl=LEASE_TTL, release=True):
         LEASE.update(state="none", id=None, linger=0)
 
 
+def standby_markers():
+    """Config `standby_markers`: active/standby apps outside this repo, as [{name?, file, health?}]. `file` is a
+    file inside the container whose first line is the partner's IP; `health` (optional) is a URL with {ip} that
+    answers 200 on the serving half. Entries with an unsafe path are ignored."""
+    out = []
+    for i, m in enumerate(CFG.get("standby_markers") or []):
+        if not isinstance(m, dict) or not re.fullmatch(r"/[A-Za-z0-9._/-]+", str(m.get("file") or "")):
+            continue
+        out.append({"i": i, "name": str(m.get("name") or m["file"])[:60], "file": m["file"],
+                    "health": str(m.get("health") or "")})
+    return out
+
+
 def ha_peer(vmid):
     """(kind, peer ip) when the container is one half of an HA pair, else None. ("unknown", None) when the
-    container couldn't be looked into: treated as a pair, so a failed check never lets both halves go down."""
+    container couldn't be looked into: treated as a pair, so a failed check never lets both halves go down.
+    kind is um-ha / wm-ha (this repo's pairs) or standby:N (entry N of the `standby_markers` config)."""
+    marks = "".join(f"[ -f {shlex.quote(m['file'])} ] && echo \"standby:{m['i']} $(head -1 {shlex.quote(m['file'])})\"; "
+                    for m in standby_markers())
     rc, out = cx(vmid, "for f in /etc/um-ha.conf /etc/wm-ha.conf; do [ -f $f ] && echo \"$f $(sed -n 's/^PEER_IP=//p' $f | head -1)\"; done; "
-              "[ -f /etc/mhs-today/peer ] && echo \"/etc/mhs-today.conf $(head -1 /etc/mhs-today/peer)\"; echo HA-CHECKED", 60)
+              + marks + "echo HA-CHECKED", 60)
     if rc != 0 or "HA-CHECKED" not in out:
         return "unknown", None
     for line in out.splitlines():
-        m = re.match(r"^/etc/(um-ha|wm-ha|mhs-today)\.conf\s+(\d+\.\d+\.\d+\.\d+)\s*$", line.strip())
+        m = re.match(r"^(?:/etc/(um-ha|wm-ha)\.conf|(standby:\d+))\s+(\d+\.\d+\.\d+\.\d+)\s*$", line.strip())
         if m:
-            return m.group(1), m.group(2)
+            return m.group(1) or m.group(2), m.group(3)
     return None
 
 
@@ -4959,16 +4975,19 @@ def peer_healthy(kind, ip):
             synced = d.get("syncedAt") or 0
             fresh = now_ms() - synced < 120e3
             return (d.get("role") == "replica" and fresh, f"{d.get('role')}, last sync {_ago(synced) if synced else 'never'}")
-        if kind == "mhs-today":
-            # active/standby (role.sh): the peer is fine if it serves, or if it is a standby that is up (it pulls
-            # the leader's data every 15 s and takes over after ~45 s)
-            try:
-                with urllib.request.urlopen(f"http://{ip}:8080/api/health", timeout=5) as r:
-                    return r.status == 200, "serving"
-            except (urllib.error.URLError, OSError, ValueError):
-                import socket
-                with socket.create_connection((ip, 22), timeout=5):
-                    return True, "standby, up"
+        if kind.startswith("standby:"):
+            # active/standby (a `standby_markers` entry): the peer is fine if it serves, or if it is a standby
+            # that is up (such a standby keeps its own copy of the data and takes over by itself)
+            mark = next((m for m in standby_markers() if f"standby:{m['i']}" == kind), None)
+            if mark and mark["health"]:
+                try:
+                    with urllib.request.urlopen(mark["health"].replace("{ip}", ip), timeout=5) as r:
+                        return r.status == 200, "serving"
+                except (urllib.error.URLError, OSError, ValueError):
+                    pass
+            import socket
+            with socket.create_connection((ip, 22), timeout=5):
+                return True, "standby, up"
         req = urllib.request.Request(f"http://{ip}:8080/healthz", headers={"Host": "127.0.0.1"})
         with urllib.request.urlopen(req, timeout=5) as r:
             return r.status == 200, f"healthz {r.status}"

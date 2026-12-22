@@ -90,30 +90,30 @@
 
 ### Features
 
-* **ui:** give GOD, HELP and the backup server the same update card layout ([be1210a](https://github.com/coolguy1333/homelab-status/commit/be1210a89772d7547b0829d3b531b42f7a3685bc))
-* **ui:** give GOD, HELP and the backup server the same update card layout ([a457f2e](https://github.com/coolguy1333/homelab-status/commit/a457f2eb6c52d1c6d40a2d0d89e0652607c30eb9))
+* **ui:** give both Proxmox hosts and the backup server the same update card layout ([be1210a](https://github.com/coolguy1333/homelab-status/commit/be1210a89772d7547b0829d3b531b42f7a3685bc))
+* **ui:** give both Proxmox hosts and the backup server the same update card layout ([a457f2e](https://github.com/coolguy1333/homelab-status/commit/a457f2eb6c52d1c6d40a2d0d89e0652607c30eb9))
 
 
 ### Bug Fixes
 
-* **agent:** treat the two MHS Today containers as an HA pair when updating ([78a23cb](https://github.com/coolguy1333/homelab-status/commit/78a23cb446bb69581e5ca9ec5fc55e70926e8634))
-* **agent:** treat the two MHS Today containers as an HA pair when updating ([f0b7a3e](https://github.com/coolguy1333/homelab-status/commit/f0b7a3e6397cf7b784bdab23e82703d1924beb0d))
+* **agent:** treat an active/standby app pair as an HA pair when updating ([78a23cb](https://github.com/coolguy1333/homelab-status/commit/78a23cb446bb69581e5ca9ec5fc55e70926e8634))
+* **agent:** treat an active/standby app pair as an HA pair when updating ([f0b7a3e](https://github.com/coolguy1333/homelab-status/commit/f0b7a3e6397cf7b784bdab23e82703d1924beb0d))
 
 ## [2.33.2](https://github.com/coolguy1333/homelab-status/compare/v2.33.1...v2.33.2) (2026-12-20)
 
 
 ### Bug Fixes
 
-* **agent:** check the MHS Today app port after update reboots again ([9a93520](https://github.com/coolguy1333/homelab-status/commit/9a93520c85efda1cda787691f13a49cbf81ff8b3))
-* **agent:** check the MHS Today app port after update reboots again ([cc1c8bd](https://github.com/coolguy1333/homelab-status/commit/cc1c8bd4af83c638cd4c9d6b0542b5e256e42aaa))
+* **agent:** check the app port of an active/standby container after update reboots again ([9a93520](https://github.com/coolguy1333/homelab-status/commit/9a93520c85efda1cda787691f13a49cbf81ff8b3))
+* **agent:** check the app port of an active/standby container after update reboots again ([cc1c8bd](https://github.com/coolguy1333/homelab-status/commit/cc1c8bd4af83c638cd4c9d6b0542b5e256e42aaa))
 
 ## [2.33.1](https://github.com/coolguy1333/homelab-status/compare/v2.33.0...v2.33.1) (2026-12-19)
 
 
 ### Bug Fixes
 
-* **agent:** ignore the MHS Today standby port in update health checks ([5d3e79e](https://github.com/coolguy1333/homelab-status/commit/5d3e79e82c61e11bff4eeae9a5e713c4b6f82d0c))
-* **agent:** ignore the MHS Today standby port in update health checks ([fa4eee7](https://github.com/coolguy1333/homelab-status/commit/fa4eee7a6ef2cda02cb6814ad1b6e5a5c09a20f7))
+* **agent:** ignore the standby port of an active/standby container in update health checks ([5d3e79e](https://github.com/coolguy1333/homelab-status/commit/5d3e79e82c61e11bff4eeae9a5e713c4b6f82d0c))
+* **agent:** ignore the standby port of an active/standby container in update health checks ([fa4eee7](https://github.com/coolguy1333/homelab-status/commit/fa4eee7a6ef2cda02cb6814ad1b6e5a5c09a20f7))
 
 ## [2.33.0](https://github.com/coolguy1333/homelab-status/compare/v2.32.5...v2.33.0) (2026-12-19)
 

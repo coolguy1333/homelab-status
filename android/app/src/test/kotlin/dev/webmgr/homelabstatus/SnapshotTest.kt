@@ -16,10 +16,10 @@ class SnapshotTest {
         {"id":"d","name":"Aaa paused","status":"up","paused":true,"uptime":{"24h":null}},
         {"id":"e","status":"pending","paused":false}]}""")
     private val overview = J.parse("""{"needs_attention":[{"level":"error","area":"agents","text":"Agent x offline"},
-        {"level":"warn","text":"GOD needs a reboot"}],
+        {"level":"warn","text":"pve1 needs a reboot"}],
         "counts":{"monitors_up":3,"monitors_down":1,"agents_online":1,"agents_total":2,"approvals_waiting":2}}""")
-    private val infra = J.parse("""{"agents":[{"name":"connector1","decisions":{"p2":{"decision":"approve"}},
-        "report":{"host":{"node":"GOD"},"pending":[{"id":"p1","summary":"Reboot GOD"},{"id":"p2","summary":"Already answered"}],
+    private val infra = J.parse("""{"agents":[{"name":"agent1","decisions":{"p2":{"decision":"approve"}},
+        "report":{"host":{"node":"pve1"},"pending":[{"id":"p1","summary":"Reboot pve1"},{"id":"p2","summary":"Already answered"}],
         "containers":[{"name":"web","updates":{"count":3,"security":0}},{"name":"db","updates":{"count":1,"security":1}},{"name":"ok","updates":{"count":0}}]}}]}""")
 
     @Test fun mapsCountsAndAttention() {
@@ -47,9 +47,9 @@ class SnapshotTest {
     @Test fun approvalsAndUpdatesFromInfra() {
         val s = Snapshot.from(status, overview, infra, 0L)
         assertTrue(s.hasInfra)
-        assertEquals(listOf("Reboot GOD"), s.approvalTitles)
+        assertEquals(listOf("Reboot pve1"), s.approvalTitles)
         assertEquals(listOf("db", "web"), s.updates.map { it.name }) // security first
-        assertEquals("GOD", s.updates[0].host)
+        assertEquals("pve1", s.updates[0].host)
         // without /infra the last known lists stay
         val later = Snapshot.from(status, overview, null, 5L, previous = s)
         assertEquals(s.approvalTitles, later.approvalTitles)

@@ -14,7 +14,7 @@ function job(over = {}) {
     id: 'backup-a3e86d23-5112', source: 'cluster', schedule: '*/2:00', scheduleText: 'every 2 hours, on the hour', parsed: true,
     tz: 'America/Chicago', nextRuns: runsEvery2h(firstRun).slice(0, 8), runs24: runsEvery2h(firstRun - 2 * H).slice(0, 13),
     storage: 'pbs1', storageType: 'pbs', datastore: 'store1', storageKeep: { 'keep-all': '1' }, mode: 'snapshot', enabled: true,
-    guests: 'all except 301,302,207', covers: [212, 214], coverNames: { 212: 'WebManager', 214: 'status1' },
+    guests: 'all except 131,132,107', covers: [112, 114], coverNames: { 112: 'WebManager', 114: 'status1' },
     lastRun: { t: NOW - 6 * 60e3, end: NOW - 3 * 60e3, status: 'OK' }, ...over,
   };
 }
@@ -28,7 +28,7 @@ const pbs = { storage: 'pbs1', server: '192.168.1.245', datastore: 'store1', rea
 
 test('a cluster job reported by both agents is listed once, with both hosts and their guests', () => {
   const n1 = agent('agent1', 'pve1', [job()]);
-  const n2 = agent('agent2', 'pve2', [job({ covers: [213], coverNames: { 213: 'wm-replica' }, lastRun: { t: NOW - 6 * 60e3, end: NOW - 2 * 60e3, status: 'OK' } })]);
+  const n2 = agent('agent2', 'pve2', [job({ covers: [113], coverNames: { 113: 'wm-replica' }, lastRun: { t: NOW - 6 * 60e3, end: NOW - 2 * 60e3, status: 'OK' } })]);
   const jobs = jobsView([n1, n2]).filter(j => j.source === 'cluster');
   assert.equal(jobs.length, 1);
   const j = jobs[0];
@@ -101,7 +101,7 @@ test('disabled jobs are listed but not drawn', () => {
 });
 
 test('an agent before 1.25 (only nextRun, no words) still shows its next run', () => {
-  const old = { id: 'backup-1', schedule: '02:00', storage: 'pbs', enabled: true, covers: [200], nextRun: firstRun };
+  const old = { id: 'backup-1', schedule: '02:00', storage: 'pbs', enabled: true, covers: [100], nextRun: firstRun };
   const [j] = jobsView([agent('c1', 'pve1', [old])]);
   assert.deepEqual(j.nextRuns, [firstRun]);
   assert.equal(j.oldAgent, true);

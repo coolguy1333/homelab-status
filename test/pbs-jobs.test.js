@@ -30,7 +30,7 @@ const PBS_REPORT = {
 function planJob(over = {}) {
   const runs = ['22:00', '00:00', '02:00', '06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00', '20:00'].map(at).sort((a, b) => a - b);
   return { id: 'hls-backup-1', source: 'cluster', comment: 'managed by homelab-status', schedule: '0,2,6,8,10,12,14,16,18,20,22:00', scheduleText: 'every 2 hours, on the hour, except 04:00',
-    parsed: true, tz: TZ, nextRuns: runs.slice(0, 8), runs24: runs, storage: 'pbs1', storageType: 'pbs', datastore: 'store1', enabled: true, covers: [200],
+    parsed: true, tz: TZ, nextRuns: runs.slice(0, 8), runs24: runs, storage: 'pbs1', storageType: 'pbs', datastore: 'store1', enabled: true, covers: [100],
     lastRun: { t: at('22:00') - 24 * H, end: at('22:00') - 24 * H + 12 * MIN, status: 'OK' }, ...over };
 }
 function pbsDetails(verifyAt = '06:00') {
@@ -45,11 +45,11 @@ function agents({ verifyAt = '06:00', pbsTimes = { 'gc:store1': { orig: '05:15',
   return [
     { name: 'agent1', configured: true, online: true, receivedAt: NOW, runs: [run(NOW - 18 * H, 10), run(NOW - 42 * H, 1)],
       report: { host: { node: 'pve1' }, pbsHost: { name: 'pbs1' }, schedule: { updates: '04:30', tz: TZ, preUpdateBackup: true, updateNext: [at('04:30')] },
-        containers: [{ vmid: 200, name: 'Agent1' }], backups: { jobs: [planJob()], pbs: [pbsDetails(verifyAt)] },
+        containers: [{ vmid: 100, name: 'Agent1' }], backups: { jobs: [planJob()], pbs: [pbsDetails(verifyAt)] },
         managedBackups: { owner: true, enabled: true, pbsTimes, pbs: PBS_REPORT } } },
     { name: 'agent2', configured: true, online: true, receivedAt: NOW, runs: [run(NOW - 17 * H, 5)],
       report: { host: { node: 'pve2' }, schedule: { updates: '05:00', tz: TZ, preUpdateBackup: true, updateNext: [at('05:00')] },
-        containers: [{ vmid: 203, name: 'Agent2' }], backups: { jobs: [planJob({ covers: [203] })], pbs: [pbsDetails(verifyAt)] } } },
+        containers: [{ vmid: 103, name: 'Agent2' }], backups: { jobs: [planJob({ covers: [103] })], pbs: [pbsDetails(verifyAt)] } } },
   ];
 }
 
