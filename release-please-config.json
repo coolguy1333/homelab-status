@@ -7,7 +7,17 @@
     ".": {
       "release-type": "node",
       "package-name": "homelab-status",
-      "changelog-path": "CHANGELOG.md"
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "ios/project.yml"
+        },
+        {
+          "type": "generic",
+          "path": "android/app/build.gradle.kts"
+        }
+      ]
     }
   }
 }
