@@ -183,6 +183,7 @@ struct AskView: View {
                         InfoRow(tone: Tone.of(status: t.status.str == "done" ? "ok" : t.status.str == "failed" ? "failed" : t.status.str == "cancelled" ? "cancelled" : "pending"), title: t["text"].text,
                                 subtitle: "\(agent) · \(t.status.text) · \(Fmt.ago(t.createdAt.date))")
                     }
+                    .disclosureGroupStyle(QuietDisclosure())
                 }
             }
         }
@@ -206,8 +207,9 @@ struct ActivityView: View {
     var body: some View {
         let shown = events.filter { !onlyProblems || ["error", "warn"].contains($0.e.level.text) }
         List {
-            Section { Toggle("Only warnings and errors", isOn: $onlyProblems) }
+            // One card: a section with only the switch would be drawn as a lone pill on iOS 26.
             Section {
+                Toggle("Only warnings and errors", isOn: $onlyProblems)
                 if shown.isEmpty { EmptyNote(text: loaded ? "Nothing to show." : "Loading…") }
                 ForEach(Array(shown.prefix(300).enumerated()), id: \.offset) { _, x in
                     InfoRow(tone: x.e.level.str == "error" ? .bad : x.e.level.str == "warn" ? .warn : .idle, title: x.e.msg.text, subtitle: "\(x.agent) · \(Fmt.when(x.e.t.date))")
@@ -239,10 +241,9 @@ struct LogsView: View {
 
     var body: some View {
         List {
-            Section {
-                Picker("Agent", selection: $agent) { ForEach(model.agents, id: \.name.text) { a in Text(a.name.text).tag(a.name.text) } }
-            }
+            // The picker heads the list it filters (a section of its own would be a lone pill on iOS 26).
             Section("Newest first") {
+                Picker("Agent", selection: $agent) { ForEach(model.agents, id: \.name.text) { a in Text(a.name.text).tag(a.name.text) } }
                 if lines.isEmpty { EmptyNote(text: loaded ? "No log lines." : "Loading…") }
                 ForEach(Array(lines.suffix(300).reversed().enumerated()), id: \.offset) { _, l in
                     VStack(alignment: .leading, spacing: 1) {

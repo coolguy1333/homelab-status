@@ -83,7 +83,9 @@ struct StatusView: View {
                 .accessibilityLabel(headline(s))
             case .accessoryRectangular:
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(headline(s)).font(.headline).lineLimit(1)
+                    // "1 thing needs attention" does not fit the lock screen's narrow box: a shorter line here.
+                    Text(s.problems.isEmpty ? "All good" : s.problems.count == 1 ? "1 thing to check" : "\(s.problems.count) things to check")
+                        .font(.headline).lineLimit(1).minimumScaleFactor(0.8)
                     Text("\(s.sitesUp)/\(s.sitesTotal) sites up").font(.caption)
                     Text(s.approvals > 0 ? "\(s.approvals) waiting for approval" : "\(s.agentsOnline)/\(s.agentsTotal) agents online").font(.caption).foregroundStyle(.secondary)
                 }
@@ -187,6 +189,11 @@ struct UpdatesWidgetView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     Spacer(minLength: 0)
+                    // The totals along the bottom, like the Status widget, so the lower half is not left empty.
+                    HStack(spacing: 8) {
+                        Count(value: "\(s.approvals)", label: "approvals", color: s.approvals > 0 ? .warn : .primary)
+                        Count(value: s.updatesKnown ? "\(s.updates.count)" : "—", label: "to update")
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

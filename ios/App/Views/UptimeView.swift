@@ -74,7 +74,7 @@ struct RecentBars: View {
     var body: some View {
         HStack(spacing: 2) {
             ForEach(Array(checks.suffix(30).enumerated()), id: \.offset) { _, c in
-                RoundedRectangle(cornerRadius: 1).fill(c.ok.flag ? Color.goodText : Color.badText).frame(width: 3, height: 12)
+                Capsule().fill(c.ok.flag ? Color.goodText : Color.badText).frame(width: 3, height: 12)
             }
         }
         .accessibilityHidden(true)

@@ -78,6 +78,39 @@ struct Pill: View {
     }
 }
 
+/// The corner of our own cards (Overview tiles), matched to the system's list cards beside them:
+/// iOS 26 draws those much rounder (and with a smooth, continuous curve) than iOS 17/18 did.
+enum Card {
+    static var radius: CGFloat {
+        if #available(iOS 26, *) { return 22 }
+        return 12
+    }
+    static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: radius, style: .continuous) }
+}
+
+/// A disclosure row whose arrow looks like the system's other row arrows (small, grey) instead of the
+/// default bold arrow in the text colour, and which keeps its content inside the same row.
+struct QuietDisclosure: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.snappy) { configuration.isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    configuration.label
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(configuration.isExpanded ? "Collapses" : "Expands")
+            if configuration.isExpanded { configuration.content }
+        }
+    }
+}
+
 /// Two-line row used all over: a title with a dot, and a quieter line under it.
 struct InfoRow: View {
     let tone: Tone?

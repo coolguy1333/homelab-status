@@ -80,8 +80,9 @@ private struct Tile: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(tone == .good ? Color.clear : tone.color.opacity(0.5)))
+            .background(Color(.secondarySystemGroupedBackground), in: Card.shape)
+            .overlay(Card.shape.strokeBorder(tone == .good ? Color.clear : tone.color.opacity(0.5)))
+            .contentShape(Card.shape)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
