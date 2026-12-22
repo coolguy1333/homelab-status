@@ -284,7 +284,7 @@ fun RecentBars(checks: List<J>) {
     val s = LocalStatusColors.current
     Row(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         checks.takeLast(30).forEach { c ->
-            Box(Modifier.width(3.dp).height(12.dp).clip(RoundedCornerShape(1.dp)).background(if (c["ok"].flag) s.good else s.bad))
+            Box(Modifier.width(3.dp).height(12.dp).clip(CircleShape).background(if (c["ok"].flag) s.good else s.bad))
         }
     }
 }
