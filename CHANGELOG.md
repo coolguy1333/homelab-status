@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.37.1](https://github.com/coolguy1333/homelab-status/compare/v2.37.0...v2.37.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent:** release the review fixes as agent 1.29.0 ([bececf1](https://github.com/coolguy1333/homelab-status/commit/bececf19ea6fbf0a1ea2ee6d30da87542b8fcb74))
+* **agent:** release the review fixes as agent 1.29.0 ([c40835a](https://github.com/coolguy1333/homelab-status/commit/c40835a8ad750e7f391628bf03091e96d6597279))
+
 ## [2.37.0](https://github.com/coolguy1333/homelab-status/compare/v2.36.1...v2.37.0) (2026-12-22)
 
 
