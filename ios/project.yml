@@ -12,7 +12,7 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.36.0" # x-release-please-version
+    MARKETING_VERSION: "2.37.0" # x-release-please-version
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
 targets:
