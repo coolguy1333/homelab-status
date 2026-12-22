@@ -27,6 +27,8 @@ Keystore key, and sends it as `Authorization: Bearer` to `/api/app/...`.
 every time it opens or comes back to the front. Until then it shows only a lock screen, and the recents
 thumbnail is hidden. A device with no screen lock opens without one, and Account says why.
 
+**Widgets:** Status, Uptime and Updates (Jetpack Glance). They refresh every 15 minutes, from their refresh button, and whenever the app loads. They deliberately show this summary on the home screen without the app lock; tapping one opens the app (lock first) on that page.
+
 **Phone layout:** bottom navigation (Overview, CTs & VMs, Updates, Uptime, More).
 
 **Tablet or wide-window layout:**

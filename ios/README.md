@@ -15,6 +15,14 @@ dashboard shows and can approve updates, act on containers and ask the agents, i
 time it is opened or comes back from the background. Nothing is shown or loaded before that. There is no switch
 to turn it off; a device with no passcode at all has nothing to ask for and opens directly.
 
+**Widgets.** Three home screen widgets, Status (also for the lock screen), Uptime and Updates, in `Widgets/` and
+`WidgetViews/`. The app saves a small summary for them every time it loads, and a paired device's widgets also
+refresh by themselves about every 15 minutes (`Shared/WidgetData.swift`). They deliberately show that summary
+(counts, site names, what waits for approval) outside the app lock; tapping one opens the app, lock first, on its
+page. They need the app group `group.dev.webmgr.homelabstatus` (a re-signed, sideloaded copy gets its own group,
+found from its provisioning profile). The simulator in a VM cannot place widgets: `-screen widgets` (with
+`-wpage 1`, `-wpage 2` or `-wsample YES`) draws them inside a debug build instead.
+
 The server side is described in [docs/API.md](../docs/API.md#paired-devices) and
 [docs/CLOUDFLARE_ACCESS.md](../docs/CLOUDFLARE_ACCESS.md#phone-and-tablet-apps).
 

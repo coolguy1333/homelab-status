@@ -49,6 +49,8 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     }
 
     var signedIn: Bool { token != nil }
+    /// What a widget needs to refresh itself: only a paired device has it (a password session stays in the app).
+    var widgetLink: WidgetStore.Link? { kind == .device ? token.map { WidgetStore.Link(server: base, token: $0) } : nil }
 
     func setSignIn(kind: SignInKind, token: String) {
         self.kind = kind; self.token = token

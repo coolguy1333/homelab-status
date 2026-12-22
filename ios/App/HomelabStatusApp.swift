@@ -12,6 +12,11 @@ struct HomelabStatusApp: App {
                 .environmentObject(model)
                 .environmentObject(lock)
                 .task { await DebugLaunch.apply(to: model) }
+                // A tapped widget: homelabstatus://open/<page>. Only the page name is taken, and the lock still asks first.
+                .onOpenURL { url in
+                    guard url.scheme == "homelabstatus", url.host == "open", let page = url.pathComponents.last, ["overview", "updates", "uptime"].contains(page) else { return }
+                    model.openPage = page
+                }
                 // Locked on every start and every return from the background (AppLock.swift). Leaving the app
                 // locks it at once, so the app switcher never shows a page; coming back asks for Face ID.
                 .onChange(of: scenePhase, initial: true) { _, phase in
@@ -78,7 +83,11 @@ struct MainTabs: View {
                 .tabItem { Label("More", systemImage: "ellipsis.circle") }.tag("more")
         }
         .modifier(PadTabs())
+        .onAppear { take(model.openPage) }
+        .onChange(of: model.openPage) { _, p in take(p) }
     }
+
+    private func take(_ p: String?) { if let p { tab = p; model.openPage = nil } }
 }
 
 /// iPad: every page in a sidebar (the tab bar has no room for them), the page beside it.
@@ -109,6 +118,8 @@ struct PadRoot: View {
                 Section { Label("Account", systemImage: "person.crop.circle").tag("account") }
             }
             .navigationTitle(model.siteTitle)
+            .onAppear { if let p = model.openPage { page = p; model.openPage = nil } }
+            .onChange(of: model.openPage) { _, p in if let p { page = p; model.openPage = nil } }
         } detail: {
             NavigationStack {
                 Group {

@@ -15,7 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
 /** The site's green (#16a34a) when the phone has no Material You colours (Android 11 and older). */
-private val BrandLight = lightColorScheme(
+internal val BrandLight = lightColorScheme(
     primary = Color(0xFF15803D), onPrimary = Color.White,
     primaryContainer = Color(0xFFBBF7D0), onPrimaryContainer = Color(0xFF052E16),
     secondary = Color(0xFF4B6352), onSecondary = Color.White,
@@ -28,7 +28,7 @@ private val BrandLight = lightColorScheme(
     surfaceContainer = Color(0xFFECF0E9), surfaceContainerHigh = Color(0xFFE6EAE3), surfaceContainerHighest = Color(0xFFE1E4DD),
     outline = Color(0xFF717970), outlineVariant = Color(0xFFC1C9BF),
 )
-private val BrandDark = darkColorScheme(
+internal val BrandDark = darkColorScheme(
     primary = Color(0xFF4ADE80), onPrimary = Color(0xFF003919),
     primaryContainer = Color(0xFF14532D), onPrimaryContainer = Color(0xFFBBF7D0),
     secondary = Color(0xFFB2CCB7), onSecondary = Color(0xFF1E3526),

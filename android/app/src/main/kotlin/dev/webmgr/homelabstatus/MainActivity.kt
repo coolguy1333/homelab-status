@@ -33,6 +33,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
+    companion object {
+        /** From a home-screen widget: open on this page (after the app lock, as always). */
+        const val EXTRA_PAGE = "dev.webmgr.homelabstatus.PAGE"
+    }
+
     private val model: AppModel by viewModels()
     private val debugStart = mutableStateOf<DebugStart?>(null)
 
@@ -40,7 +45,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) applyDebugExtras(intent)
+        if (savedInstanceState == null) { applyPage(intent); applyDebugExtras(intent) }
         setContent {
             val size = calculateWindowSizeClass(this)
             HomelabTheme {
@@ -50,6 +55,7 @@ class MainActivity : FragmentActivity() {
             }
         }
         model.requestUnlock = { askToUnlock() }
+        if (model.paired) dev.webmgr.homelabstatus.widget.WidgetSync.schedule(this)
         // Hide the app's content in the recents list while it is locked (all of it on Android 13+, where that is simple).
         lifecycleScope.launch {
             snapshotFlow { model.paired to model.locked }.collect { (paired, locked) ->
@@ -120,13 +126,18 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        applyPage(intent)
         applyDebugExtras(intent)
+    }
+
+    private fun applyPage(intent: Intent?) {
+        intent?.getStringExtra(EXTRA_PAGE)?.let { debugStart.value = DebugStart(it, null) }
     }
 
     /**
      * Debug builds only, for screenshots in the emulator:
      * `adb shell am start -n dev.webmgr.homelabstatus/.MainActivity --es server http://10.0.2.2:18765 --es code ABCD-EFGH --es screen backups`
-     * Extras: server + code (pair, unless already paired with that server), screen (a page id, e.g. guests, uptime,
+     * Extras: pinWidget=status|uptime|updates (asks the launcher to add that widget), server + code (pair, unless already paired with that server), screen (a page id, e.g. guests, uptime,
      * schedule, account), detail ("g|agent|vmid|ct", "m|monitorId", "r|agent|runId"), unpair=true (back to pairing).
      */
     private fun applyDebugExtras(intent: Intent?) {
@@ -141,6 +152,14 @@ class MainActivity : FragmentActivity() {
                 if (model.paired) model.unpair()
                 model.pair(code)
             }
+        }
+        x.getString("pinWidget")?.let { w ->
+            val cls = when (w) {
+                "status" -> dev.webmgr.homelabstatus.widget.StatusWidgetReceiver::class.java
+                "uptime" -> dev.webmgr.homelabstatus.widget.UptimeWidgetReceiver::class.java
+                else -> dev.webmgr.homelabstatus.widget.UpdatesWidgetReceiver::class.java
+            }
+            android.appwidget.AppWidgetManager.getInstance(this).requestPinAppWidget(android.content.ComponentName(this, cls), null, null)
         }
         val screen = x.getString("screen")
         val detail = x.getString("detail")
