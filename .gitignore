@@ -10,3 +10,9 @@ CLAUDE.md
 CLAUDE.local.md
 AGENTS.md
 .claude/settings.local.json
+
+# Apps: generated projects and build output
+ios/*.xcodeproj/
+ios/App/Info.plist
+ios/build/
+ios/DerivedData/

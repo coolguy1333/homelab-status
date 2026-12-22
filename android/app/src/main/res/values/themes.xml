@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only the window behind Compose (seen for a moment at start): the app itself is themed in ui/Theme.kt. -->
+    <style name="Theme.HomelabStatus" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
+    <color name="window_background">#FFF8FAF6</color>
+    <color name="ic_launcher_background">#FF16A34A</color>
+</resources>

@@ -1,0 +1,3 @@
+// Your Apple developer team (a free Apple account works for your own devices; installs last 7 days).
+// Find it in Xcode: Settings > Accounts, or leave it empty and pick the team once in the target's Signing tab.
+DEVELOPMENT_TEAM =

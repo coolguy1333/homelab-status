@@ -7,7 +7,9 @@ Everything the dashboard does goes through a small JSON API, so you can script i
 Admin endpoints accept either:
 
 - a Cloudflare Access sign-in: the `Cf-Access-Jwt-Assertion` header (or `CF_Authorization` cookie) that Access adds to every request it lets through (what the browser uses; see [CLOUDFLARE_ACCESS.md](CLOUDFLARE_ACCESS.md)), or
-- an `Authorization: Bearer <ADMIN_PASSWORD>` header (handy for scripts).
+- an `Authorization: Bearer <ADMIN_PASSWORD>` header (handy for scripts), or
+- a paired phone or tablet: `Authorization: Bearer <device token>` on the same paths under `/api/app/` (see
+  [Paired devices](#paired-devices)).
 
 **admin** endpoints need either. **control** endpoints (they send agents work, approve, act on containers or the
 status servers, or change settings) need a Cloudflare Access user listed in `ADMIN_EMAILS`, or the API token with
@@ -41,6 +43,13 @@ Read endpoints (`/api/status`, `GET /api/monitors/:id`) are public when *Public 
 | POST | `/api/settings/test-notification` | control | Send a test message to all webhooks. |
 | GET | `/api/oauth/clients` | admin | Claude connector: `{ enabled, url, reason, clients: [{ id, name, redirectHost, accounts, connectedAt, lastUsedAt }] }`. |
 | DELETE | `/api/oauth/clients/:id` | control | Revoke a connected client (all its tokens stop working). |
+| GET | `/api/overview` | admin | What needs attention and the counts, in one small answer (the same as the Claude connector's `get_overview`): `{ needs_attention: [...], counts, ... }`. The apps' first page. |
+| POST | `/api/devices/code` | admin (a person) | A pairing code for the phone app: `{ code: "ABCD-EFGH", expiresAt }` (10 minutes, one use). Only a Cloudflare Access or password sign-in; the API token and paired devices get `403`. `409` with 10 devices of your own (50 in all) paired already. |
+| GET | `/api/devices` | admin | Your own paired devices; everyone's if you may control. `{ devices: [{ id, name, platform, by, canControl, active, createdAt, lastUsedAt }], canPair }`. |
+| DELETE | `/api/devices/:id` | the pairer, or control | Revoke a paired device: its token stops working at once. |
+| POST | `/api/app/pair` | pairing code | `{"code", "name"?, "platform"?}` → `{ token, device, title, version }`. The token (`hsd_…`) is shown this once; only its hash is stored. Wrong: `401`; 10 wrong from one address in a minute: `429`. Each pairing is sent to the notification webhooks and email. |
+| DELETE | `/api/app/self` | device token | The device unpairs itself. |
+| any | `/api/app/<path>` | device token | The same as `/api/<path>`, signed in as the device (`Authorization: Bearer hsd_…`). An unknown token gets `401` with `revoked: true` (the app forgets it); `429` after 10 unknown tokens from one address in a minute (a known token is never throttled); `403` while the person who paired it may not sign in. A device not used for 90 days is dropped. Not reachable this way (`404`): `app`, `agent`, `auth`, `devices`, `peer-status`, `oauth`, `export`, `import`. |
 | GET | `/api/export` | admin | Download monitors and settings as JSON. |
 | POST | `/api/import` | control | `{"monitors": [...]}` — adds monitors (same fields as create). |
 | GET | `/api/infra` | admin | Agents (reports, tasks, decisions, nightly `policy`, live update `progress`), internal services and chats, and `backups`: every backup job once (`jobs`: schedule, `scheduleText`, `nextRuns`, guests, retention, `lastRuns`) and the 24-hour `timeline` (agent 1.25+). |
@@ -168,6 +177,28 @@ curl -s $URL/api/status | jq -r '.monitors[] | "\(.status)\t\(.name)"'
 ```
 
 Times are Unix milliseconds. Uptime values are percentages, or `null` when there is no data for that window. `peers` is only present when `PEERS` is configured (see [Peer servers](CONFIGURATION.md#peer-servers-multi-server--federation)); `self` inside a peer entry is that peer's own last-reported self-uptime (kept even if `reachable` is currently `false`; only `uptime`, `daily`, `processUptime`, `restarts` and `downtimeCount30d` are kept, as plain numbers), and `observedUptime` is that peer's uptime as seen from this server's own polling. Like monitor targets, `url` is only included for admins or when *Show URLs / IP addresses to public visitors* is on; otherwise unnamed peers appear as "Server 1", "Server 2", ….
+
+## Paired devices
+
+The phone and tablet apps sign in with a pairing code instead of a password:
+
+```bash
+# 1. signed in on the dashboard (here: the session cookie of AUTH_MODE=password), ask for a code
+curl -s -X POST -H 'Content-Type: application/json' -b "hs_session=$SESSION" -d '{}' https://status.example.com/api/devices/code
+# {"code":"ABCD-EFGH","expiresAt":1766350000000}
+
+# 2. the app trades it for its own token (no sign-in: the code is the proof)
+curl -s -X POST -H 'Content-Type: application/json' -d '{"code":"ABCD-EFGH","name":"My phone","platform":"ios"}' \
+  https://status.example.com/api/app/pair
+# {"token":"hsd_…","device":{…},"title":"Homelab Status","version":"…"}
+
+# 3. from then on: the normal API, under /api/app/
+curl -s -H 'Authorization: Bearer hsd_…' https://status.example.com/api/app/overview
+```
+
+A device sees what the person who paired it sees, and can control only if that person could control when they
+paired it and still can. `/api/app/status` says so in `canControl`. Behind Cloudflare Access, `api/app/` has to be
+in the Bypass application ([CLOUDFLARE_ACCESS.md](CLOUDFLARE_ACCESS.md#phone-and-tablet-apps)).
 
 ## Claude connector (MCP)
 

@@ -246,7 +246,7 @@ def apply_snapshot(blob):
             with open(tmp, "wb") as f:
                 f.write(data)
             os.chown(tmp, pw.pw_uid, pw.pw_gid)
-            os.chmod(tmp, 0o600 if n == "sessions.json" else 0o640)
+            os.chmod(tmp, 0o600 if n in ("sessions.json", "password-sessions.json", "devices.json") else 0o640)
             os.replace(tmp, dst)
             names.add(n)
     keep = manifest if manifest is not None else names

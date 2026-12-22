@@ -606,6 +606,7 @@ async function openSettings() {
     ].join('');
     openDialog('#settingsDialog');
     loadMcpClients();
+    loadDevices();
   } catch (err) { toast(err.message, true); }
 }
 
@@ -630,6 +631,37 @@ $('#mcpClients').addEventListener('click', async e => {
     await api(`api/oauth/clients/${encodeURIComponent(btn.dataset.revokeClient)}`, { method: 'DELETE' });
     toast('Client revoked');
     loadMcpClients();
+  } catch (err) { toast(err.message, true); }
+});
+
+// Settings → Phone app: a pairing code for the iPhone/iPad/Android app (lib/devices.js) and the paired devices.
+let pairCode = null;   // { code, expiresAt } while one is showing
+async function loadDevices() {
+  const box = $('#phoneApps');
+  try {
+    const r = await api('api/devices');
+    const showing = pairCode && pairCode.expiresAt > Date.now() ? pairCode : null;
+    box.innerHTML = `<b>Phone app</b>
+      <span>Pair the Homelab Status app on a phone or tablet: enter this site's address and a pairing code in the app. The device can then see what you see${r.devices.length ? '' : ' (and control what you can control)'}; no password is stored on it.</span>
+      ${showing ? `<div class="pair-code"><code>${esc(showing.code)}</code><span>Type this in the app within ${Math.max(1, Math.round((showing.expiresAt - Date.now()) / 60e3))} min. It works once.</span></div>`
+        : r.canPair ? '<div><button type="button" class="btn small" data-pair-code>Show a pairing code</button></div>' : '<span>Sign in on the dashboard yourself to pair a device (the API token can\'t).</span>'}
+      ${r.devices.map(d => `<div class="mcp-client"><span><b>${esc(d.name)}</b> · ${esc(d.platform)} · ${esc(d.by)}${d.canControl ? '' : ' · view only'}${d.active ? '' : ' · <span class="pct-bad">no longer allowed</span>'} · paired ${esc(ago(d.createdAt))}${d.lastUsedAt ? ` · used ${esc(ago(d.lastUsedAt))}` : ' · never used'}</span>
+        <button type="button" class="btn ghost small" data-unpair="${esc(d.id)}" data-name="${esc(d.name)}">Revoke</button></div>`).join('')}`;
+  } catch (err) { box.innerHTML = `<b>Phone app</b><span>${esc(err.message)}</span>`; }
+}
+
+$('#phoneApps').addEventListener('click', async e => {
+  try {
+    if (e.target.closest('[data-pair-code]')) {
+      pairCode = await api('api/devices/code', { method: 'POST', body: {} });
+      return loadDevices();
+    }
+    const btn = e.target.closest('[data-unpair]');
+    if (!btn) return;
+    if (!(await uiConfirm(`Revoke ${btn.dataset.name}?`, 'The app on that device stops working at once. It can be paired again with a new code.', { ok: 'Revoke', danger: true }))) return;
+    await api(`api/devices/${encodeURIComponent(btn.dataset.unpair)}`, { method: 'DELETE' });
+    toast('Device revoked');
+    loadDevices();
   } catch (err) { toast(err.message, true); }
 });
 

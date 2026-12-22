@@ -119,6 +119,18 @@ su - agent -c 'python3 ~/agent/hl_agent.py update --dry-run'  # what tonight's r
 journalctl -u hl-report -u hl-update -n 50
 ```
 
+## Apps (`ios/`, `android/`)
+
+Native apps for iPhone, iPad, Android phones and Android tablets: Overview, CTs & VMs (start, shut down, reboot,
+snapshot, back up, update), Updates (approve / deny), Uptime, Backups, Schedule, WebManager, Local CI, Ask agents,
+Activity, Logs and Servers. They talk to your own server and nothing else.
+
+Pair one from the dashboard: **Settings → Phone app → Show a pairing code**, then type the site's address and the
+code into the app. The phone gets its own token (revocable in Settings) and never sees a password. Behind
+Cloudflare Access add `api/app/` to the Bypass application
+([docs/CLOUDFLARE_ACCESS.md](docs/CLOUDFLARE_ACCESS.md#phone-and-tablet-apps)). Building them:
+[ios/README.md](ios/README.md), [android/README.md](android/README.md).
+
 ## Releases
 
 Versions (`vMAJOR.MINOR.PATCH`) and GitHub releases are made by [release-please](https://github.com/googleapis/release-please)
