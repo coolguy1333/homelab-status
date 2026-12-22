@@ -47,6 +47,14 @@ export JAVA_HOME=/path/to/jdk21 ANDROID_HOME=/path/to/android-sdk   # JDK 21 and
 ./gradlew bundleRelease        # unsigned; sign it with your own upload key (never commit keystores)
 ```
 
+Signed release builds: set `ANDROID_KEYSTORE` (path to a `.jks`), `ANDROID_KEYSTORE_PASSWORD` and optionally
+`ANDROID_KEY_ALIAS` (default `homelabstatus`) / `ANDROID_KEY_PASSWORD`, then `./gradlew assembleRelease`.
+
+Every GitHub release has the signed app attached as `homelab-status-android-X.Y.Z.apk` (built by the
+`android-apk` job in `.github/workflows/release.yml` from the repository secrets `ANDROID_KEYSTORE_B64`, the
+base64 of the keystore, and `ANDROID_KEYSTORE_PASSWORD`). All releases share one key, so a newer APK installs
+over an older one. To add the APK to an existing release: run the release workflow by hand with `apk_tag`.
+
 `versionName` in `app/build.gradle.kts` carries `// x-release-please-version`. `versionCode` is derived from it.
 
 ## Debug-only launch extras
