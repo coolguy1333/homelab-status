@@ -123,7 +123,7 @@ vzdump-backup-a3e86d23-5112\t{"msg":"OK","state":"stopped","upid":"UPID:pve1:001
         # Proxmox VE: start time is field 4. The backup server has its task number there and the start in field 5
         # (read as field 4 it showed prune/verify jobs as last run in 1970, taking 57 years).
         self.assertEqual(self.hl.upid_start("UPID:pve1:00131256:014E751E:6B1A9446:vzdump::root@pam:"), 0x6B1A9446 * 1000)
-        self.assertEqual(self.hl.upid_start("UPID:pve1:00131256:014E751E:6B1A9446:vzdump:212:root@pam:"), 0x6B1A9446 * 1000)
+        self.assertEqual(self.hl.upid_start("UPID:pve1:00131256:014E751E:6B1A9446:vzdump:112:root@pam:"), 0x6B1A9446 * 1000)
         self.assertEqual(self.hl.upid_start("UPID:pbs1:000003D6:00000452:000001B2:6B1C7E08:prunejob:store1:root@pam:"),
                          0x6B1C7E08 * 1000)
         self.assertEqual(self.hl.upid_start("UPID:pbs1:000003D6:00000452:000001C0:6B1C8C20:verificationjob:v\\x2dbda203d3\\x2d391e:root@pam:"),
@@ -159,12 +159,12 @@ vzdump-backup-a3e86d23-5112\t{"msg":"OK","state":"stopped","upid":"UPID:pve1:001
 class Unfinished(unittest.TestCase):
     def test_backup_being_written_is_not_the_last_one(self):
         hl = load()
-        items = [{"vmid": 220, "ctime": 100, "size": 18237601497, "verification": {"state": "ok"}},
-                 {"vmid": 220, "ctime": 200, "size": 1},          # PBS listing of the backup running now
-                 {"vmid": 212, "ctime": 210}]                     # no size at all
+        items = [{"vmid": 120, "ctime": 100, "size": 18237601497, "verification": {"state": "ok"}},
+                 {"vmid": 120, "ctime": 200, "size": 1},          # PBS listing of the backup running now
+                 {"vmid": 112, "ctime": 210}]                     # no size at all
         done, running = hl.split_unfinished(items)
         self.assertEqual([b["ctime"] for b in done], [100])
-        self.assertEqual(running, {220: 200000, 212: 210000})
+        self.assertEqual(running, {120: 200000, 112: 210000})
 
 
 if __name__ == "__main__":

@@ -304,7 +304,7 @@ class OwnerLoop(Base):
             if "/cluster/backup" in cmd:
                 return copy.deepcopy(self.pve_jobs)
             if "/cluster/resources" in cmd:
-                return [{"vmid": 200, "node": "pve1"}, {"vmid": 203, "node": "pve2"}, {"vmid": 899, "node": "pve2", "template": 1}]
+                return [{"vmid": 100, "node": "pve1"}, {"vmid": 103, "node": "pve2"}, {"vmid": 899, "node": "pve2", "template": 1}]
             if "/tasks" in cmd:
                 node = cmd.split("/")[2]
                 return [{"starttime": ts(13, "22:00"), "endtime": ts(13, "22:00") + (700 if node == "pve2" else 450)}]

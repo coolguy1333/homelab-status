@@ -240,7 +240,7 @@ test('a site with a matching monitor uses the monitor\'s status, with no second 
 
 test('wm_unreachable stays quiet while an agent already reports that container\'s service down', async () => {
   const A = 'http://10.0.0.12:8000';
-  const services = [{ agent: 'agent1', container: 'WebManager', vmid: 212, ip: '10.0.0.12', port: 8000, status: 'down', stale: false, since: T0 - MIN }];
+  const services = [{ agent: 'agent1', container: 'WebManager', vmid: 112, ip: '10.0.0.12', port: 8000, status: 'down', stale: false, since: T0 - MIN }];
   const { f, alerts, time } = makeFeed({ urls: [A], answers: { [A]: 'down' }, services });
   for (let i = 0; i < 10; i++) { await f.poll(A); time.now += 30e3; }
   assert.equal(alerts.length, 0);

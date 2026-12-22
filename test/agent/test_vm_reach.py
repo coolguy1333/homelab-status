@@ -89,7 +89,7 @@ class CheckServices(unittest.TestCase):
         hl.socket.create_connection = lambda addr, timeout=None: (here.append(addr), Ok())[1]
         try:
             out = hl.check_services([
-                {"key": "212:80", "ip": "192.168.1.20", "port": 80},
+                {"key": "112:80", "ip": "192.168.1.20", "port": 80},
                 {"key": "900:22", "ip": "10.0.1.10", "port": 22, "guest": "vm"},
                 {"key": "900:1716", "ip": "10.0.1.10", "port": 1716, "guest": "vm"},
             ])
@@ -97,7 +97,7 @@ class CheckServices(unittest.TestCase):
             hl.socket.create_connection = real_conn
         by = {r["key"]: r for r in out}
         self.assertEqual(here, [("192.168.1.20", 80)])
-        self.assertTrue(by["212:80"]["ok"])
+        self.assertTrue(by["112:80"]["ok"])
         self.assertTrue(by["900:22"]["ok"] and by["900:22"]["via"] == "host")
         self.assertFalse(by["900:1716"]["ok"])
         self.assertIn("Proxmox host", by["900:1716"]["err"])

@@ -61,7 +61,7 @@ class Addresses(unittest.TestCase):
         addrs = ("1: lo    inet 127.0.0.1/8 scope host lo\n"
                  "5: vmbr0    inet 192.168.1.81/24 scope global vmbr0\n"
                  "6: vmbr1    inet 10.0.0.1/16 scope global vmbr1\n"
-                 "8: ch001    inet 172.16.1.1/24 scope global ch001\n")   # an SDN vnet (from `type bridge`)
+                 "8: vnet1    inet 172.16.1.1/24 scope global vnet1\n")   # an SDN vnet (from `type bridge`)
         cmd = hl.bridge_sweep_cmd(addrs)
         self.assertIn("192.168.1.1 ", cmd)
         self.assertIn("172.16.1.254;", cmd)
@@ -106,13 +106,13 @@ class Discovery(unittest.TestCase):
         # 104's guest-agent ports answer; 102 has no guest agent and only RDP answers among the common ports.
         hl._probe = lambda ip, port, timeout=1.5: port == 3389 or ip == "192.168.1.60"
         vms = [{"vmid": 104, "name": "vivi", "status": "running", "guestAgent": True, "uptime": 9999},
-               {"vmid": 102, "name": "Ephraim", "status": "running", "guestAgent": False, "uptime": 9999},
+               {"vmid": 102, "name": "member-vm", "status": "running", "guestAgent": False, "uptime": 9999},
                {"vmid": 103, "name": "Off", "status": "stopped"}]
         found, booting = hl.discover_vm_services(vms)
         self.assertFalse(booting)
         self.assertEqual([(x["key"], x["proc"]) for x in found],
                          [("104:ping", "ping"), ("104:22", "sshd"), ("104:8080", "java"), ("102:3389", "rdp")])
-        self.assertTrue(all(x["guest"] == "vm" and x["container"] in ("vivi", "Ephraim") for x in found))
+        self.assertTrue(all(x["guest"] == "vm" and x["container"] in ("vivi", "member-vm") for x in found))
 
     def test_booting_vm_is_retried(self):
         hl = load()
@@ -129,8 +129,8 @@ class StoppedVms(unittest.TestCase):
         asked = []
         hl.ssh_json = lambda cmd, timeout=60: asked.append(cmd) or [{"vmid": 102, "status": "stopped"}, {"vmid": 104, "status": "running"}]
         res = [{"vmid": 102, "guest": "vm", "ok": False}, {"vmid": 104, "guest": "vm", "ok": False},
-               {"vmid": 200, "ok": False}]
-        self.assertEqual([r["vmid"] for r in hl.drop_stopped_vms(res, "pve2")], [104, 200])
+               {"vmid": 100, "ok": False}]
+        self.assertEqual([r["vmid"] for r in hl.drop_stopped_vms(res, "pve2")], [104, 100])
         asked.clear()
         ok = [{"vmid": 102, "guest": "vm", "ok": True}]
         self.assertEqual(hl.drop_stopped_vms(ok, "pve2"), ok)

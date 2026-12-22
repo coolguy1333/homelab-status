@@ -53,9 +53,9 @@ test('ttl is clamped and bad requests are refused', () => {
 
 test('a Datacenter answer marked notMine is stored on the task', () => {
   const infra = fresh();
-  const [t1, t2] = infra.addGroupTask('status of 212', 'admin');
+  const [t1, t2] = infra.addGroupTask('status of 112', 'admin');
   infra.applyResults('agent1', { taskResults: [{ id: t1.id, status: 'done', output: 'running', usage: { script: true } }] });
-  infra.applyResults('agent2', { taskResults: [{ id: t2.id, status: 'done', output: 'No container called `212` on this host.', notMine: true }] });
+  infra.applyResults('agent2', { taskResults: [{ id: t2.id, status: 'done', output: 'No container called `112` on this host.', notMine: true }] });
   const get = (agent, id) => infra.data.tasks[agent].find(t => t.id === id);
   assert.strictEqual(get('agent1', t1.id).notMine, undefined);
   assert.strictEqual(get('agent2', t2.id).notMine, true);

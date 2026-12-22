@@ -18,7 +18,7 @@ def load():
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
     hl.CFG = {"name": "agent2", "host": "192.168.1.81", "site_urls": ["https://example.invalid"], "token": "t",
-              "exclude_vmids": [], "self_vmid": 203}
+              "exclude_vmids": [], "self_vmid": 103}
     hl.DRY = False
     # The agent's own view of the clock, so a test can fake time without touching the real time module.
     hl.time = types.SimpleNamespace(time=time.time, sleep=time.sleep, strftime=time.strftime, localtime=time.localtime)
@@ -82,7 +82,7 @@ class LeaseTests(unittest.TestCase):
         site = FakeSite(hl, [{"granted": False, "holder": "agent1", "what": "run"}])
         with hl.update_lease("run", 60, ttl=60) as L:
             self.assertTrue(wait_for(lambda: L["state"] == "lost"))
-            why = hl.ha_guard(215, "status2 (215)")
+            why = hl.ha_guard(115, "status2 (115)")
             self.assertIsNotNone(why)
             self.assertIn("lost", why)
             hl.cx = lambda vmid, cmd, t=0: (0, "HA-CHECKED\n")   # a container that isn't in a pair carries on
@@ -108,7 +108,7 @@ class LeaseTests(unittest.TestCase):
         hl.lease_call = answer
         with hl.update_lease("run", 60, ttl=60) as L:
             self.assertTrue(wait_for(lambda: L["state"] == "lost"))
-            self.assertIsNotNone(hl.ha_guard(215, "status2 (215)"))
+            self.assertIsNotNone(hl.ha_guard(115, "status2 (115)"))
         self.assertTrue(any("has not answered" in m for _, m in hl.events))
         self.assertNotIn("release", [op for op, _ in site.calls])
 
@@ -135,7 +135,7 @@ class LeaseTests(unittest.TestCase):
         hl.peer_healthy = sick
         hl.time.sleep = lambda s: None
         with hl.update_lease("run", 60, ttl=60):
-            why = hl.ha_guard(215, "status2 (215)")
+            why = hl.ha_guard(115, "status2 (115)")
         self.assertIn("lost", why)
         self.assertEqual(calls["n"], 1)
 
@@ -203,9 +203,9 @@ class SnapshotCommandTests(unittest.TestCase):
         long_email = "x" * 88 + "@example.com"
         self.assertEqual(len(long_email), 100)
         for by in ["o'brien@example.com", "a b", "$(id)", long_email, "", None]:
-            cmd = hl.snapshot_cmd(212, "hlmanual202611271700", by)
+            cmd = hl.snapshot_cmd(112, "hlmanual202611271700", by)
             args = shlex.split(cmd)
-            self.assertEqual(args[:3], ["pct", "snapshot", "212"])
+            self.assertEqual(args[:3], ["pct", "snapshot", "112"])
             self.assertEqual(args[4], "--description", cmd)
             self.assertEqual(len(args), 6, cmd)
             desc = args[5]

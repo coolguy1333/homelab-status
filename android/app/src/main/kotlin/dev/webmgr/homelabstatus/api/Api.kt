@@ -238,7 +238,7 @@ class ApiClient(
         return PairResult(token, json["title"].str, json["version"].str, json["device"])
     }
 
-    /** Any call under /api/app/. [path] is the dashboard's path without /api/, for example "infra/connector1/logs". */
+    /** Any call under /api/app/. [path] is the dashboard's path without /api/, for example "infra/agent1/logs". */
     fun call(method: String, path: String, body: JsonObject? = null): J {
         if (token.isNullOrEmpty()) throw ApiError.NotPaired()
         return interpret(send(request(method, appUrl(path), body, signed = true)), pairing = false)

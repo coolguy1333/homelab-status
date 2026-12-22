@@ -24,7 +24,7 @@ def load():
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
     hl.log = lambda *a, **k: None
-    hl.CFG = {"site_urls": ["https://a.example", "https://b.example"], "self_vmid": 200}
+    hl.CFG = {"site_urls": ["https://a.example", "https://b.example"], "self_vmid": 100}
     return hl
 
 
@@ -365,7 +365,7 @@ class GuestScan(unittest.TestCase):
     def test_agent_skips_its_own_hl_timers(self):
         out = "== timers\n-- hl-update.timer hl-update.service\nTimersCalendar={ OnCalendar=*-*-* 04:30:00 ; next_elapse=n/a }\nActiveState=active\n--- hl-update.service\n== end\n"
         rows, _ = self.hl.scan_rows(out, {"key": "ct200", "kind": "guest", "where": "agent1 (200)", "host": "pve1",
-                                          "guest": {"vmid": 200, "name": "agent1"}, "skipHl": True}, NOW)
+                                          "guest": {"vmid": 100, "name": "agent1"}, "skipHl": True}, NOW)
         self.assertEqual(rows, [])
 
 

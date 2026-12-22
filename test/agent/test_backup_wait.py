@@ -26,7 +26,7 @@ def load(tmp):
     hl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hl)
     hl.CFG = {"name": "agent1", "host": "192.168.1.23", "site_urls": ["https://example.invalid"], "token": "t",
-              "exclude_vmids": [], "self_vmid": 200, "backup_wait_min": 30, "disk_warn_pct": 90}
+              "exclude_vmids": [], "self_vmid": 100, "backup_wait_min": 30, "disk_warn_pct": 90}
     hl.DRY = False
     hl.BASE = tmp
     hl.STATE_FILE = os.path.join(tmp, "state.json")
@@ -80,14 +80,14 @@ class FakeHost:
             return 0, out
         if cmd.startswith("pct snapshot"):
             if self.locked():
-                return 255, "snapshot container 212: CT is locked (backup)"
+                return 255, "snapshot container 112: CT is locked (backup)"
             self.snapshots.append(cmd.split()[3])
             return 0, ""
         if cmd.startswith("pct reboot"):
             self.reboots += 1
             if self.locked():   # what happened on Dec 9: it stops, then the pre-start hook refuses the lock
                 self.running = False
-                return 255, "startup for container '212' failed"
+                return 255, "startup for container '112' failed"
             return 0, ""
         if cmd.startswith("pct start"):
             if self.locked():
@@ -130,8 +130,8 @@ class Base(unittest.TestCase):
 
 class LockWait(Base):
     def test_waits_for_the_containers_backup_then_snapshots(self):
-        host = FakeHost(self.hl, lock_until=95)   # the backup of 212 ends 95 s in
-        r = self.hl.update_container(212, "WebManager", mode="security")
+        host = FakeHost(self.hl, lock_until=95)   # the backup of 112 ends 95 s in
+        r = self.hl.update_container(112, "WebManager", mode="security")
         self.assertEqual(len(host.snapshots), 1, host.cmds)
         self.assertTrue(any("waiting for the backup of WebManager to finish" in m for m in self.msgs("info")), self.msgs())
         self.assertTrue(any("finished after" in m for m in self.msgs("info")))
@@ -144,19 +144,19 @@ class LockWait(Base):
 
     def test_backup_task_for_this_vmid_counts(self):
         host = FakeHost(self.hl, lock_until=40, task=True)
-        self.assertEqual(self.hl.ct_busy(212), "backup")
+        self.assertEqual(self.hl.ct_busy(112), "backup")
         host.clock[0] += 60
-        self.assertIsNone(self.hl.ct_busy(212))
+        self.assertIsNone(self.hl.ct_busy(112))
 
     def test_task_pattern_is_anchored_and_vmid_exact(self):
         host = FakeHost(self.hl)
-        self.hl.ct_busy(21)
+        self.hl.ct_busy(11)
         cmd = host.cmds[-1]
-        self.assertIn("pgrep -f '^task UPID:([^:]*:){4}vzdump:21:'", cmd)  # 21: doesn't match 212
+        self.assertIn("pgrep -f '^task UPID:([^:]*:){4}vzdump:11:'", cmd)  # 11: doesn't match 112
 
     def test_free_container_does_not_wait(self):
         host = FakeHost(self.hl)
-        self.hl.update_container(212, "WebManager", mode="security")
+        self.hl.update_container(112, "WebManager", mode="security")
         self.assertEqual(host.now(), 15)   # only the health check's own pause
         self.assertFalse(any("waiting" in m for m in self.msgs()))
         self.assertEqual(len(host.snapshots), 1)
@@ -164,7 +164,7 @@ class LockWait(Base):
     def test_gives_up_after_backup_wait_min(self):
         self.hl.CFG["backup_wait_min"] = 5
         host = FakeHost(self.hl, lock_until=10 ** 6, reboot_needed=False)
-        r = self.hl.update_container(212, "WebManager", mode="security")
+        r = self.hl.update_container(112, "WebManager", mode="security")
         self.assertTrue(any("still running after 5 min" in m for m in self.msgs("warn")), self.msgs())
         # then the snapshot retries (3 x 60 s) and the old fallback: security only, no rollback
         self.assertEqual(len([c for c in host.cmds if c.startswith("pct snapshot")]), 1 + self.hl.SNAP_RETRIES)
@@ -177,7 +177,7 @@ class SnapshotRetry(Base):
         # The lock check says free, then the backup grabs the lock just before the snapshot; it ends at 100 s.
         host = FakeHost(self.hl, lock_from=0, lock_until=100)
         self.hl.ct_busy = lambda vmid: None
-        r = self.hl.update_container(212, "WebManager", mode="security")
+        r = self.hl.update_container(112, "WebManager", mode="security")
         snaps = [c for c in host.cmds if c.startswith("pct snapshot")]
         self.assertEqual(len(snaps), 3)   # failed at 0 s and 60 s, worked at 120 s
         self.assertEqual(len(host.snapshots), 1)
@@ -191,7 +191,7 @@ class SnapshotRetry(Base):
         host.ssh = lambda cmd, *a, **k: ((host.cmds.append(cmd), (255, "storage does not support snapshots"))[1]
                                          if cmd.startswith("pct snapshot") else host_ssh(cmd, *a, **k))
         self.hl.ssh = host.ssh
-        self.hl.update_container(212, "WebManager", mode="security")
+        self.hl.update_container(112, "WebManager", mode="security")
         self.assertEqual(len([c for c in host.cmds if c.startswith("pct snapshot")]), 1)
 
 
@@ -199,7 +199,7 @@ class Fallback(Base):
     def test_still_locked_after_retries_falls_back_to_security_only(self):
         host = FakeHost(self.hl, lock_from=0, lock_until=10 ** 6, reboot_needed=False)
         self.hl.ct_busy = lambda vmid: None   # the wait saw nothing; every snapshot attempt hits the lock
-        r = self.hl.update_container(212, "WebManager", mode="auto")
+        r = self.hl.update_container(112, "WebManager", mode="auto")
         self.assertEqual(len([c for c in host.cmds if c.startswith("pct snapshot")]), 4)
         self.assertEqual(host.snapshots, [])
         self.assertTrue(any("installing security updates only, no rollback possible" in m for m in self.msgs("warn")))
@@ -211,7 +211,7 @@ class Fallback(Base):
 
 class RebootWait(Base):
     def test_reboot_waits_for_the_backup_lock(self):
-        # Snapshot and install happen before the backup reaches 212; it holds the lock from 10 s to 130 s.
+        # Snapshot and install happen before the backup reaches 112; it holds the lock from 10 s to 130 s.
         host = FakeHost(self.hl, lock_from=10, lock_until=130)
         host.cx_orig = host.cx
 
@@ -220,7 +220,7 @@ class RebootWait(Base):
                 host.clock[0] += 20
             return host.cx_orig(cmd)
         host.cx = slow_install
-        r = self.hl.update_container(212, "WebManager", mode="security")
+        r = self.hl.update_container(112, "WebManager", mode="security")
         reboot_at = [i for i, c in enumerate(host.cmds) if c.startswith("pct reboot")]
         self.assertEqual(len(reboot_at), 1)
         self.assertTrue(host.running)
@@ -237,7 +237,7 @@ class RebootWait(Base):
                 host.lock_from, host.lock_until = host.now(), host.now() + 60
             return orig(cmd, *a, **k)
         self.hl.ssh = reboot_hits_lock
-        r = self.hl.update_container(212, "WebManager", mode="security")
+        r = self.hl.update_container(112, "WebManager", mode="security")
         self.assertTrue(host.running)
         self.assertEqual(host.starts, 1)
         self.assertTrue(any("was stopped after its reboot; started it again" in m for m in self.msgs("warn")), self.msgs())
@@ -247,7 +247,7 @@ class RebootWait(Base):
         self.hl.CFG["backup_wait_min"] = 2
         host = FakeHost(self.hl, lock_from=0, lock_until=10 ** 6)
         self.hl.take_snapshot = lambda vmid, snap, label: (0, "")
-        r = self.hl.update_container(212, "WebManager", mode="security")
+        r = self.hl.update_container(112, "WebManager", mode="security")
         self.assertEqual(host.reboots, 0)
         self.assertTrue(host.running)
         self.assertIn("reboot postponed", r)
@@ -269,11 +269,11 @@ class AutofixLeavesUpdatesAlone(Base):
         host = FakeHost(self.hl)
         host.running = False
         s = self.hl.read_state()
-        s["updating"] = {"212": self.hl.now_ms() + 60e3}
-        cts = [{"vmid": 212, "name": "WebManager", "onboot": True, "status": "stopped", "maxdisk": 0, "disk": 0}]
+        s["updating"] = {"112": self.hl.now_ms() + 60e3}
+        cts = [{"vmid": 112, "name": "WebManager", "onboot": True, "status": "stopped", "maxdisk": 0, "disk": 0}]
         self.hl.autofix(s, {"storage": []}, cts)
         self.assertFalse(any(c.startswith("pct start") for c in host.cmds))
-        s["updating"]["212"] = self.hl.now_ms() - 1   # an expired mark (a killed run) no longer protects it
+        s["updating"]["112"] = self.hl.now_ms() - 1   # an expired mark (a killed run) no longer protects it
         self.hl.autofix(s, {"storage": []}, cts)
         self.assertTrue(any(c.startswith("pct start") for c in host.cmds))
 
@@ -284,12 +284,12 @@ class AutofixLeavesUpdatesAlone(Base):
 
         def spy(cmd, *a, **k):
             if cmd.startswith("pct reboot"):
-                seen.append(self.hl.being_updated(self.hl.read_state(), 212))
+                seen.append(self.hl.being_updated(self.hl.read_state(), 112))
             return orig(cmd, *a, **k)
         self.hl.ssh = spy
-        self.hl.update_container(212, "WebManager", mode="security")
+        self.hl.update_container(112, "WebManager", mode="security")
         self.assertEqual(seen, [True])
-        self.assertFalse(self.hl.being_updated(self.hl.read_state(), 212))
+        self.assertFalse(self.hl.being_updated(self.hl.read_state(), 112))
 
     def test_stale_lock_busy_check_cannot_match_itself(self):
         # The shell running the pgrep has the pattern in its own command line: the [v] trick keeps it out.
@@ -302,9 +302,9 @@ class RunStart(Base):
         host = FakeHost(self.hl, host_busy_until=200)
         self.hl.UPDATE_LOCK = os.path.join(self.tmp.name, ".update.lock")
         self.hl.node_name = lambda: "pve1"
-        self.hl.ssh_json = lambda cmd, timeout=60: [{"vmid": 212, "name": "WebManager", "status": "running"}]
+        self.hl.ssh_json = lambda cmd, timeout=60: [{"vmid": 112, "name": "WebManager", "status": "running"}]
         host_ssh = host.ssh
-        host.ssh = lambda cmd, *a, **k: (0, "ostype: debian") if cmd == "pct config 212" else host_ssh(cmd, *a, **k)
+        host.ssh = lambda cmd, *a, **k: (0, "ostype: debian") if cmd == "pct config 112" else host_ssh(cmd, *a, **k)
         self.hl.ssh = host.ssh
         order = []
         self.hl.update_container = lambda vmid, name, mode="auto", nightly=False: (order.append(("update", host.now())), "ok")[1]
@@ -359,7 +359,7 @@ class Calendar(unittest.TestCase):
 
 
 class Overlap(Base):
-    JOB = {"id": "backup-a3e86d23-5112", "schedule": "*/2:00", "enabled": True, "covers": [201, 212]}
+    JOB = {"id": "backup-a3e86d23-5112", "schedule": "*/2:00", "enabled": True, "covers": [201, 112]}
 
     def ov(self, update_time, jobs=None, wait=30):
         now = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)

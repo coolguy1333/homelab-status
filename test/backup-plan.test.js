@@ -13,23 +13,23 @@ const { validatePlan, prefill, frequencyFromSchedule, retentionFrom } = require(
 // The owner's jobs: one cluster job for all but three guests, one for those three (both every 2 hours to pbs1).
 const JOBS = [
   { id: 'backup-a3e86d23-5112', source: 'cluster', schedule: '*/2:00', storage: 'pbs1', mode: 'snapshot', enabled: true,
-    all: 1, exclude: '301,302,207', notificationMode: 'notification-system' },
-  { id: 'backup-aa3a71ea-b226', source: 'cluster', schedule: '*/2:00', storage: 'pbs1', mode: 'snapshot', enabled: true, vmid: '301,302,207' },
+    all: 1, exclude: '131,132,107', notificationMode: 'notification-system' },
+  { id: 'backup-aa3a71ea-b226', source: 'cluster', schedule: '*/2:00', storage: 'pbs1', mode: 'snapshot', enabled: true, vmid: '131,132,107' },
 ];
 function agents() {
   return [
     { name: 'agent1', report: { host: { node: 'pve1' }, pbsHost: { name: 'pbs1' }, schedule: { updates: '04:30' },
-      containers: [{ vmid: 200, name: 'connector' }, { vmid: 212, name: 'WebManager' }], vms: [{ vmid: 302, name: 'win' }],
-      backups: { jobs: [{ ...JOBS[0], covers: [200, 212] }, { ...JOBS[1], covers: [302] }], pbs: [{ storage: 'pbs1' }] } } },
+      containers: [{ vmid: 100, name: 'connector' }, { vmid: 112, name: 'WebManager' }], vms: [{ vmid: 132, name: 'win' }],
+      backups: { jobs: [{ ...JOBS[0], covers: [100, 112] }, { ...JOBS[1], covers: [132] }], pbs: [{ storage: 'pbs1' }] } } },
     { name: 'agent2', report: { host: { node: 'pve2' }, schedule: { updates: '05:00' },
-      containers: [{ vmid: 207, name: 'steve' }, { vmid: 213, name: 'wm-replica' }, { vmid: 220, name: 'gh-runner' }],
-      backups: { jobs: [{ ...JOBS[0], covers: [213] }, { ...JOBS[1], covers: [207] }, { id: 'cron', source: 'cron', schedule: '0 3 * * *', storage: 'usb' }] } } },
+      containers: [{ vmid: 107, name: 'bot' }, { vmid: 113, name: 'wm-replica' }, { vmid: 120, name: 'gh-runner' }],
+      backups: { jobs: [{ ...JOBS[0], covers: [113] }, { ...JOBS[1], covers: [107] }, { id: 'cron', source: 'cron', schedule: '0 3 * * *', storage: 'usb' }] } } },
   ];
 }
 
 test('prefill: from the current Proxmox jobs, a cluster job counted once, with where each value came from', () => {
   const p = prefill(agents());
-  assert.deepEqual(p.plan.guests, { all: true, exclude: [220] });   // gh-runner isn't in any job now
+  assert.deepEqual(p.plan.guests, { all: true, exclude: [120] });   // gh-runner isn't in any job now
   assert.equal(p.plan.storage, 'pbs1');
   assert.deepEqual(p.plan.frequency, { kind: 'every', hours: 2, minute: 0 });
   assert.equal(p.plan.mode, 'snapshot');
@@ -37,19 +37,19 @@ test('prefill: from the current Proxmox jobs, a cluster job counted once, with w
   assert.equal(p.plan.preUpdateBackup, true);
   assert.equal(p.plan.notificationMode, 'notification-system');
   assert.deepEqual(p.from, ['backup-a3e86d23-5112', 'backup-aa3a71ea-b226']);   // not the cron line, each job once
-  assert.match(p.sources.guests, /left out: 220/);
+  assert.match(p.sources.guests, /left out: 120/);
   assert.match(p.sources.frequency, /\(\*\/2:00\)/);
   assert.match(p.sources.storage, /^From backup-a3e86d23-5112, backup-aa3a71ea-b226\.$/);
   assert.match(p.sources.retention, /unchanged/);
   assert.equal(p.sources.preUpdateBackup, 'On by default in the plan.');
-  assert.deepEqual(p.guests.map(g => [g.vmid, g.type]), [[200, 'ct'], [207, 'ct'], [212, 'ct'], [213, 'ct'], [220, 'ct'], [302, 'vm']]);
+  assert.deepEqual(p.guests.map(g => [g.vmid, g.type]), [[100, 'ct'], [107, 'ct'], [112, 'ct'], [113, 'ct'], [120, 'ct'], [132, 'vm']]);
 });
 
 test('prefill with no jobs gives defaults and says so; managed and disabled jobs are not "yours"', () => {
   const a = agents();
   for (const x of a) x.report.backups.jobs = x.report.backups.jobs.map(j => ({ ...j, enabled: j.id === 'cron', comment: undefined }));
   assert.equal(prefill(a).from.length, 0);
-  a[0].report.backups.jobs = [{ id: 'hls-backup-1', source: 'cluster', comment: 'managed by homelab-status', schedule: '*/6:00', storage: 'pbs1', covers: [200] }];
+  a[0].report.backups.jobs = [{ id: 'hls-backup-1', source: 'cluster', comment: 'managed by homelab-status', schedule: '*/6:00', storage: 'pbs1', covers: [100] }];
   const p = prefill(a);
   assert.deepEqual(p.from, []);
   assert.match(p.sources.all, /defaults/);
@@ -69,9 +69,9 @@ test('schedules and retention the prefill understands', () => {
 });
 
 test('validatePlan checks every field', () => {
-  const ok = { guests: { all: true, exclude: ['207', 207, 'x'] }, storage: 'pbs1', frequency: { kind: 'every', hours: '2', minute: 0 }, mode: 'snapshot' };
+  const ok = { guests: { all: true, exclude: ['107', 107, 'x'] }, storage: 'pbs1', frequency: { kind: 'every', hours: '2', minute: 0 }, mode: 'snapshot' };
   const v = validatePlan(ok, ['pbs1']);
-  assert.deepEqual(v.guests, { all: true, exclude: [207] });
+  assert.deepEqual(v.guests, { all: true, exclude: [107] });
   assert.equal(v.preUpdateBackup, true);
   assert.deepEqual(validatePlan({ ...ok, frequency: { kind: 'times', times: '13:00, 01:00' } }).frequency, { kind: 'times', times: ['01:00', '13:00'] });
   assert.equal(validatePlan({ ...ok, preUpdateBackup: false }).preUpdateBackup, false);

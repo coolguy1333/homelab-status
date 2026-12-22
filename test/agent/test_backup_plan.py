@@ -53,8 +53,8 @@ class BackupPlanChecks(unittest.TestCase):
         self.assertEqual(self.check(bad), [])  # same result: no repeat
         bad["restore-test"]["at"] = self.now - 30  # a new failed run alerts again
         self.assertEqual(len(self.check(bad)), 1)
-        good = {"restore-test": {"ok": True, "at": self.now, "max_age_h": 192, "msg": "ct/200 booted"}}
-        self.assertEqual(self.check(good), [("info", "pve1: restore test is OK again: ct/200 booted")])
+        good = {"restore-test": {"ok": True, "at": self.now, "max_age_h": 192, "msg": "ct/100 booted"}}
+        self.assertEqual(self.check(good), [("info", "pve1: restore test is OK again: ct/100 booted")])
         self.assertEqual(self.check(good), [])
 
     def test_stale_warns_once_a_day(self):
