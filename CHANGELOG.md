@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.37.0](https://github.com/coolguy1333/homelab-status/compare/v2.36.1...v2.37.0) (2026-12-22)
+
+
+### Features
+
+* add a native Android app for phones and tablets ([e2d9f4e](https://github.com/coolguy1333/homelab-status/commit/e2d9f4e3e15d3f98398e9b0f830cc918a4b41387))
+* add a native iPhone and iPad app ([8a36765](https://github.com/coolguy1333/homelab-status/commit/8a36765ea24e448b48ac1b0c9de6a317ec9dee1c))
+* pair phone and tablet apps with a code from Settings ([8c952ca](https://github.com/coolguy1333/homelab-status/commit/8c952ca8f3fdf77347a15d3320f5d094e93e0469))
+* phone and tablet apps (iOS, iPadOS, Android) paired with a code ([695bb4e](https://github.com/coolguy1333/homelab-status/commit/695bb4ec0039e7d67cdcc832981f609dbf55998f))
+
+
+### Bug Fixes
+
+* bugs, security hardening and layout problems from the three-agent review ([427f8a1](https://github.com/coolguy1333/homelab-status/commit/427f8a1d269ce84d41e5ce75bfc25d5b4c844187))
+* **ui:** backup plan form no longer overflows 320 px screens ([23a26a8](https://github.com/coolguy1333/homelab-status/commit/23a26a8bd91341917ee04d9bd73e8d8d1de3f47d))
+
 ## [2.36.1](https://github.com/coolguy1333/homelab-status/compare/v2.36.0...v2.36.1) (2026-12-21)
 
 
