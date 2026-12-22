@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.40.0](https://github.com/coolguy1333/homelab-status/compare/v2.39.2...v2.40.0) (2026-12-22)
+
+
+### Features
+
+* attach the signed Android app to every release ([e69b511](https://github.com/coolguy1333/homelab-status/commit/e69b5113f6406daddb12dc9e8210e82e3fea5d78))
+* attach the signed Android app to every release ([4b63363](https://github.com/coolguy1333/homelab-status/commit/4b63363004096ef43f376631f1b86bffd72c481c))
+
 ## [2.39.2](https://github.com/coolguy1333/homelab-status/compare/v2.39.1...v2.39.2) (2026-12-22)
 
 
