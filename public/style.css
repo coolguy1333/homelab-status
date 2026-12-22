@@ -854,7 +854,7 @@ a.head-status:hover { filter: brightness(.95); }
 .plan-pbs { margin: 6px 0 12px; }
 .plan-pbs input[type=time] { width: auto; display: inline-block; }
 .plan-pbs .table-wrap { margin: 6px 0; }
-.plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px 22px; margin: 10px 0; }
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 14px 22px; margin: 10px 0; }
 .plan-f label { display: block; margin: 3px 0; }
 .plan-k { font-weight: 600; margin-bottom: 4px; }
 .plan-src { margin-top: 4px; }
@@ -1011,3 +1011,6 @@ a.head-status:hover { filter: brightness(.95); }
   .sch-cards { display: grid; }
   .sch-sortmenu { display: inline-flex; }
 }
+/* Settings > Phone app: the pairing code */
+.pair-code { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pair-code code { font-size: 22px; font-weight: 700; letter-spacing: .12em; padding: 6px 12px; border-radius: 8px; background: var(--panel-2); user-select: all; }
