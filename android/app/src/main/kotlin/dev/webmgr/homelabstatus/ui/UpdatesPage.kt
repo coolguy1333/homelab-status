@@ -61,18 +61,17 @@ fun UpdatesPage(model: AppModel, nav: Nav, twoPane: Boolean) {
                 if (waiting.isEmpty() && answered.isEmpty()) card {
                     EmptyNote(if (model.infra.isNull) (if (model.loadError != null) "Couldn't load." else "Loading…") else "Nothing is waiting for you.")
                 }
-                rows(waiting) { (a, item) ->
-                    Approval(model, a["name"].text, item) { approve ->
-                        pending = Pending(
-                            if (approve) "Approve this?" else "Deny this?",
-                            item["summary"].text + "\n\n" + if (approve) "The agent runs this as root on the host." else "The agent will not do this.",
-                            if (approve) "Approve" else "Deny", destructive = !approve,
-                        ) { model.decide(a["name"].text, item["id"].text, approve) }
-                    }
-                }
-                if (answered.isNotEmpty()) {
-                    if (waiting.isNotEmpty()) item { Spacer(Modifier.height(8.dp)) }
-                    rows(answered) { (a, item) ->
+                // Waiting and answered requests share one card (two cards stacked here looked like a slip).
+                rows(waiting.map { Triple(it.first, it.second, false) } + answered.map { Triple(it.first, it.second, true) }) { (a, item, done) ->
+                    if (!done) {
+                        Approval(model, a["name"].text, item) { approve ->
+                            pending = Pending(
+                                if (approve) "Approve this?" else "Deny this?",
+                                item["summary"].text + "\n\n" + if (approve) "The agent runs this as root on the host." else "The agent will not do this.",
+                                if (approve) "Approve" else "Deny", destructive = !approve,
+                            ) { model.decide(a["name"].text, item["id"].text, approve) }
+                        }
+                    } else {
                         val d = a["decisions"][item["id"].text]["decision"].text
                         InfoRow(Tone.Warn, item["summary"].text, "${if (d == "approve") "Approved" else "Denied"}: the agent is on it", toneLabel = "in progress")
                     }

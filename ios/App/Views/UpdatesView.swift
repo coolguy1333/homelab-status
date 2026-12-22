@@ -16,7 +16,7 @@ struct UpdatesView: View {
                         Text(item.summary.text).font(.body.weight(.semibold))
                         Text("\(agent) · asked \(Fmt.ago(item.t.date))").font(.footnote).foregroundStyle(.secondary)
                         if let d = item.details.str, !d.isEmpty {
-                            DisclosureGroup("Details") { Text(d).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }.font(.footnote)
+                            DisclosureGroup("Details") { Text(d).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }.font(.footnote).disclosureGroupStyle(QuietDisclosure())
                         }
                         let pk = item.packages.arr
                         if !pk.isEmpty {
@@ -24,7 +24,7 @@ struct UpdatesView: View {
                                 ForEach(pk.prefix(200), id: \.name.text) { p in
                                     HStack { Text(p.name.text).font(.footnote.monospaced()); Spacer(); if p.security.flag { Pill(text: "security", tone: .bad) } }
                                 }
-                            }.font(.footnote)
+                            }.font(.footnote).disclosureGroupStyle(QuietDisclosure())
                         }
                         if model.canControl {
                             HStack {
@@ -32,6 +32,7 @@ struct UpdatesView: View {
                                 Button("Deny", role: .destructive) { asking = (agent, item, false) }.buttonStyle(.bordered)
                                 Button("Approve") { asking = (agent, item, true) }.buttonStyle(.borderedProminent)
                             }
+                            .padding(.top, 4)
                         }
                     }
                     .padding(.vertical, 4)

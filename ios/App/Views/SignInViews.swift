@@ -26,12 +26,14 @@ struct ServerSetupView: View {
                         .textInputAutocapitalization(.characters).autocorrectionDisabled().font(.title3.monospaced())
                         .submitLabel(.go).onSubmit { Task { await model.pair(code: code, name: name) } }
                     LabeledContent("Name") { TextField("This device", text: $name).multilineTextAlignment(.trailing) }
-                    Button { Task { await model.pair(code: code, name: name) } } label: {
-                        HStack { Spacer(); if model.busy { ProgressView().padding(.trailing, 6) }; Text("Pair this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")").fontWeight(.semibold); Spacer() }
+                } header: { Text("Pairing code") }
+                // The button stands on its own under the card: inside it, the pill crowded the card's round corners.
+                Section {
+                    WideButton(title: "Pair this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")", busy: model.busy) {
+                        Task { await model.pair(code: code, name: name) }
                     }
-                    .buttonStyle(.borderedProminent).listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                     .disabled(model.busy || noAddress || code.trimmingCharacters(in: .whitespaces).isEmpty)
-                } header: { Text("Pairing code") } footer: {
+                } footer: {
                     Text("On the website, open Settings and press \"Show a pairing code\" under Phone app. The code works once, for 10 minutes. No password is stored on this device. The name is what the dashboard lists it as.")
                 }
                 if let p = model.problem { Section { Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(Color.badText) } }
@@ -66,11 +68,10 @@ struct SignInView: View {
                         SecureField("Admin password", text: $password)
                             .textContentType(.password).submitLabel(.go)
                             .onSubmit { Task { await model.signIn(password: password) } }
-                        Button { Task { await model.signIn(password: password) } } label: {
-                            HStack { Spacer(); if model.busy { ProgressView().padding(.trailing, 6) }; Text("Sign in").fontWeight(.semibold); Spacer() }
-                        }
-                        .buttonStyle(.borderedProminent).listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                        .disabled(model.busy || password.isEmpty)
+                    }
+                    Section {
+                        WideButton(title: "Sign in", busy: model.busy) { Task { await model.signIn(password: password) } }
+                            .disabled(model.busy || password.isEmpty)
                     } footer: { Text("This server signs in with its admin password.") }
                 } else {
                     Section {
@@ -85,5 +86,21 @@ struct SignInView: View {
             .navigationTitle("Sign in")
             .navigationBarTitleDisplayMode(.inline)
         }
+    }
+}
+
+/// A full-width prominent button on a row of its own (no card behind it), as in the system's sign-in forms.
+private struct WideButton: View {
+    let title: String
+    let busy: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack { Spacer(); if busy { ProgressView().padding(.trailing, 6) }; Text(title).fontWeight(.semibold); Spacer() }
+        }
+        .buttonStyle(.borderedProminent).controlSize(.large)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
     }
 }
