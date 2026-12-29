@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.40.2](https://github.com/coolguy1333/homelab-status/compare/v2.40.1...v2.40.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* skip a listed workflow whose file is gone instead of the whole repo ([d6a2f8e](https://github.com/coolguy1333/homelab-status/commit/d6a2f8e011a1bb3b558c638302a32cb4a665107b))
+* skip a listed workflow whose file is gone instead of the whole repo ([2a2106b](https://github.com/coolguy1333/homelab-status/commit/2a2106bc705a2fd7d34e189aa4bda293858e4852))
+
 ## [2.40.1](https://github.com/coolguy1333/homelab-status/compare/v2.40.0...v2.40.1) (2026-12-29)
 
 
