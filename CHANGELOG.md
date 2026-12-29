@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.40.1](https://github.com/coolguy1333/homelab-status/compare/v2.40.0...v2.40.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* keep the schedule page fast with frequent jobs on the timeline ([d9b63d8](https://github.com/coolguy1333/homelab-status/commit/d9b63d8b469557f7d868aad41420c0003d71b82f))
+
+
+### Performance Improvements
+
+* keep the schedule page fast with frequent jobs on the timeline ([ce054dc](https://github.com/coolguy1333/homelab-status/commit/ce054dc866ee00251af17d7eeba8a60db202abf2))
+
 ## [2.40.0](https://github.com/coolguy1333/homelab-status/compare/v2.39.2...v2.40.0) (2026-12-22)
 
 
