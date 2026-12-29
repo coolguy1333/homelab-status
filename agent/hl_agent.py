@@ -36,13 +36,14 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 
-VERSION = "1.30.0"
+VERSION = "1.31.0"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "agent")
 CONFIG_FILE = os.path.join(BASE, "config.json")
 STATE_FILE = os.path.join(BASE, "state.json")
 LOCK_FILE = os.path.join(BASE, ".state.lock")
 UPDATE_LOCK = os.path.join(BASE, ".update.lock")
+HOST_UPDATE_LOCK = os.path.join(BASE, ".host-update.lock")
 LOG_DIR = os.path.join(BASE, "logs")
 CLAUDE = os.path.join(HOME, ".local", "bin", "claude")
 DEFAULT_MODEL = "claude-opus-5-6"           # chat tasks, auto-fix, update review (config "claude_model")
@@ -3116,6 +3117,7 @@ def build_report(s, host, containers, vms=None):
         "policy": s.get("policy"),
         "managedBackups": managed_report(s),
         "progress": s.get("progress"),
+        "hostProgress": s.get("hostProgress"),
         # A run's full log is resent until every dashboard says it has stored it (runLogsHave in its reply),
         # so a dashboard that was restarting or offline when the run finished still gets it.
         "runLogs": [r if run_log_needed(s, r.get("id")) else {k: v for k, v in r.items() if k != "log"}
@@ -3134,10 +3136,9 @@ def sync(url, wait=0):
         cutoff = now_ms() - 15 * 60e3
         results = [task_result(t) for t in s["tasks"].values() if not t.get("internal") and t.get("u", t["t"]) > cutoff]
         acked = list(s["handled"].keys())
-        prog = s.get("progress")
-    if prog:
-        prog = dict(prog, log=(prog.get("log") or [])[-150:])
-    data = json.dumps({"taskResults": results, "acked": acked, "wait": wait, "progress": prog, "logs": log_tail(60)}).encode()
+        progs = {k: s.get(k) for k in ("progress", "hostProgress")}
+    progs = {k: dict(p, log=(p.get("log") or [])[-150:]) if p else None for k, p in progs.items()}
+    data = json.dumps({"taskResults": results, "acked": acked, "wait": wait, **progs, "logs": log_tail(60)}).encode()
     req = urllib.request.Request(url.rstrip("/") + "/api/agent/sync", data=data, method="POST", headers={
         "Content-Type": "application/json", "Authorization": f"Bearer {CFG['token']}",
         "User-Agent": f"homelab-agent/{VERSION}"})
@@ -4159,16 +4160,56 @@ def progress_result(vmid, name, result):
 
 
 def clear_stale_progress(s):
-    """A progress record with no update holding the lock is left over from a killed run: drop it."""
-    if not s.get("progress"):
+    """A progress record with no update holding its lock is left over from a killed run: drop it."""
+    for key, lock in (("progress", UPDATE_LOCK), ("hostProgress", HOST_UPDATE_LOCK)):
+        if not s.get(key):
+            continue
+        try:
+            with open(lock, "a") as lf:
+                fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(lf, fcntl.LOCK_UN)
+        except OSError:  # BlockingIOError: an update is running right now
+            continue
+        s[key] = None
+
+
+@contextmanager
+def host_update_progress(packages, mode):
+    """Live progress and a kept log for an approved update of the Proxmox host. It has its own slot
+    ("hostProgress"): the host's apt runs alongside whatever holds "progress" (on the agent that owns the backup
+    server, often that server's update), and the dashboard shows both. The block gets a dict and sets its
+    level, summary and output."""
+    run = {"level": "error", "summary": "The host update crashed", "output": ""}
+    if DRY:
+        yield run
         return
-    try:
-        with open(UPDATE_LOCK, "a") as lf:
-            fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(lf, fcntl.LOCK_UN)
-    except OSError:  # BlockingIOError: an update is running right now
-        return
-    s["progress"] = None
+    with open(HOST_UPDATE_LOCK, "w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        with state() as s:
+            node = ((s.get("lastCollect") or {}).get("host") or {}).get("node") or CFG["name"]
+            title = f"Host update: {node}"
+            what = f"{packages} package(s)" if packages else "updates"
+            p = {"id": secrets.token_hex(6), "kind": "host", "mode": mode, "title": title, "total": 1, "done": 0,
+                 "startedAt": now_ms(), "u": now_ms(), "current": {"vmid": None, "name": node}, "step": "install",
+                 "what": what, "results": [], "log": []}
+            _plog(p, f"{title} started: installing {what}")
+            s["hostProgress"] = p
+        try:
+            sync_now()
+            yield run
+        finally:
+            with state() as s:
+                p = s.get("hostProgress") or p
+                s["hostProgress"] = None
+                if run["output"]:
+                    _plog(p, run["output"], "info" if run["level"] == "info" else "error")
+                _plog(p, f"Finished: {run['summary']}", run["level"])
+                runs = (s.get("runLogs") or [])[-9:]
+                runs.append({"id": p["id"], "t": p["startedAt"], "end": now_ms(), "kind": "host", "mode": mode,
+                             "title": title, "level": run["level"], "summary": run["summary"][:500],
+                             "done": 1, "total": 1, "log": p["log"]})
+                s["runLogs"] = runs
+            sync_now()
 
 
 def progress_end(level=None, summary=""):
@@ -5076,14 +5117,17 @@ def cmd_action(pid):
     try:
         if kind == "host-update":
             sel = item.get("selected")
-            if sel:
-                event("info", f"Updating {len(sel)} selected package(s) on the Proxmox host (approved)")
-                names = " ".join(shlex.quote(n) for n in sel)
-                rc, out = ssh(f"apt-get update -q >/dev/null 2>&1; {APT_ENV} apt-get {APT_OPTS} install --only-upgrade {names} 2>&1 | tail -40", 3600)
-            else:
-                event("info", "Updating the Proxmox host (approved)")
-                rc, out = ssh(f"apt-get update -q >/dev/null 2>&1; {APT_ENV} apt-get {APT_OPTS} dist-upgrade 2>&1 | tail -40", 3600)
-            event("info" if "E: " not in out else "error", f"Host update finished: {out.strip().splitlines()[-1][:300] if out.strip() else 'no output'}")
+            with host_update_progress(len(sel or item.get("packages") or []), "selected" if sel else "full") as run:
+                if sel:
+                    event("info", f"Updating {len(sel)} selected package(s) on the Proxmox host (approved)")
+                    names = " ".join(shlex.quote(n) for n in sel)
+                    rc, out = ssh(f"apt-get update -q >/dev/null 2>&1; {APT_ENV} apt-get {APT_OPTS} install --only-upgrade {names} 2>&1 | tail -40", 3600)
+                else:
+                    event("info", "Updating the Proxmox host (approved)")
+                    rc, out = ssh(f"apt-get update -q >/dev/null 2>&1; {APT_ENV} apt-get {APT_OPTS} dist-upgrade 2>&1 | tail -40", 3600)
+                run.update(level="info" if "E: " not in out else "error", output=out.strip(),
+                           summary=out.strip().splitlines()[-1][:300] if out.strip() else "no output")
+                event(run["level"], f"Host update finished: {run['summary']}")
             with state() as s:
                 s["pending"].pop(pid, None)
                 host, containers = collect(s)  # refreshes the "reboot needed" flag
