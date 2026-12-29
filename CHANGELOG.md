@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.40.4](https://github.com/coolguy1333/homelab-status/compare/v2.40.3...v2.40.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* show Proxmox host updates in progress next to the other updates ([4254608](https://github.com/coolguy1333/homelab-status/commit/425460836a0655afa0eb19f06268e726e551d70f))
+* show Proxmox host updates in progress next to the other updates ([3290fd3](https://github.com/coolguy1333/homelab-status/commit/3290fd3ecb93d3234ea533109f77c55f4c8314fe))
+
 ## [2.40.3](https://github.com/coolguy1333/homelab-status/compare/v2.40.2...v2.40.3) (2026-12-29)
 
 
