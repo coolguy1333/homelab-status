@@ -43,6 +43,7 @@ const CONTROL_ROUTES = [
   ['POST', '/api/settings/test-notification', {}],
   ['DELETE', `/api/oauth/clients/hsc_${'0'.repeat(32)}`],
   ['POST', '/api/import', { monitors: [] }],
+  ['POST', '/api/monitors', { name: 'x', type: 'http', target: 'https://example.com/' }],
   ['PUT', '/api/backup-plan', { plan: { storage: 'x' } }],
   ['POST', '/api/backup-plan/state', { enabled: true }],
   ['POST', '/api/backup-plan/overwrite', { job: 'hls-backup-1' }],
@@ -131,9 +132,19 @@ test('ADMIN_EMAILS set: listed people control; the API token and unlisted people
   // Nobody signed in: 401, never 403.
   for (const [method, p, body] of CONTROL_ROUTES) assert.equal((await s.call(method, p, { body })).status, 401, `${method} ${p}`);
 
-  // Monitors stay at "signed in" (the token may still add one).
-  const add = await s.call('POST', '/api/monitors', { body: { name: 'x', type: 'http', target: 'https://example.com/' }, headers: asToken });
+  // Monitors: the token (read-only) can see them, but not edit, check, pause or delete one. An admin can.
+  const add = await s.call('POST', '/api/monitors', { body: { name: 'y', type: 'http', target: 'https://example.com/' }, headers: asUser('owner@example.com') });
   assert.equal(add.status, 201, JSON.stringify(add.body));
+  const id = add.body.id;
+  assert.equal((await s.call('GET', `/api/monitors/${id}`, { headers: asToken })).status, 200);
+  for (const [method, p, body] of [['PUT', `/api/monitors/${id}`, { paused: true }], ['POST', `/api/monitors/${id}/check`, {}], ['DELETE', `/api/monitors/${id}`]]) {
+    const r = await s.call(method, p, { body, headers: asToken });
+    assert.equal(r.status, 403, `${method} ${p}`);
+    assert.equal((await s.call(method, p, { body })).status, 401, `signed out ${method} ${p}`);
+  }
+  assert.equal((await s.call('GET', `/api/monitors/${id}`, { headers: asToken })).body.paused, false);
+  assert.equal((await s.call('PUT', `/api/monitors/${id}`, { body: { paused: true }, headers: asUser('owner@example.com') })).status, 200);
+  assert.equal((await s.call('DELETE', `/api/monitors/${id}`, { headers: asUser('owner@example.com') })).status, 200);
   assert.doesNotMatch(s.log(), /CONTROL_API_TOKEN is on/);
 });
 

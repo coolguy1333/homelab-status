@@ -11,7 +11,7 @@ has no valid JWT, so it is **not** signed in: going around Cloudflare never gets
 dashboard* on it still shows the public status, like for any visitor.
 
 `ADMIN_PASSWORD` remains an API token for scripts (`Authorization: Bearer ...`). There is no password form. It is
-read-only for agents, servers and settings unless `CONTROL_API_TOKEN=1`.
+read-only (monitors, agents, servers and settings) unless `CONTROL_API_TOKEN=1`.
 
 **Set `ADMIN_EMAILS`.** The Access policy decides who can *view*. Only the emails in `ADMIN_EMAILS` can *control*:
 send the agents work (it runs as root on the Proxmox hosts), approve updates, run container and server actions, and

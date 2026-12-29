@@ -717,7 +717,7 @@ test('un-dismissing a hostname served again only undoes dismissals a WebManager 
   const port = await freePort();
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
     env: { PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dataDir, ADMIN_PASSWORD: 'api-token-wm-tests',
-      WEBMANAGER_STATUS_URLS: `http://127.0.0.1:${wm.address().port}`, WEBMANAGER_STATUS_TOKEN: TOKEN, WEBMANAGER_POLL_MS: '10000' },
+      WEBMANAGER_STATUS_URLS: `http://127.0.0.1:${wm.address().port}`, WEBMANAGER_STATUS_TOKEN: TOKEN, WEBMANAGER_POLL_MS: '10000', CONTROL_API_TOKEN: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';

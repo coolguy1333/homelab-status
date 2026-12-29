@@ -311,12 +311,12 @@ function chartSvg(points) {
 
 function detailHtml(m) {
   const d = state.details.get(m.id);
-  const authed = state.data.authed;
+  const canControl = Boolean(state.data.canControl);
   const cert = m.cert ? `<div class="stat"><div class="k">TLS cert expires</div><div class="v ${m.cert.daysLeft < 14 ? 'pct-bad' : m.cert.daysLeft < 30 ? 'pct-warn' : ''}">${m.cert.daysLeft} days</div></div>` : '';
   const err = !m.last ? '' : m.last.ok
     ? `<div class="note">Last check: ${esc(m.last.msg)}</div>`
     : `<div class="error-line">Last check failed: ${esc(m.last.msg)}</div>`;
-  const actions = authed ? `
+  const actions = canControl ? `
     <div class="detail-actions">
       <button class="btn small" data-action="check">Check now</button>
       <button class="btn small" data-action="edit">Edit</button>
@@ -371,7 +371,7 @@ function render() {
   $('#pwLogin').hidden = !pwMode;
   $('#accessLoginBtn').hidden = pwMode;
   renderUser(d);
-  $('#addBtn').hidden = !d.authed;
+  $('#addBtn').hidden = !d.canControl;
   $('#settingsBtn').hidden = !d.authed;
   // View only: signed in, but not allowed to send agents work or change the servers (ADMIN_EMAILS / CONTROL_API_TOKEN).
   // The server refuses those requests anyway (403); this just hides the buttons and says why.
@@ -379,8 +379,8 @@ function render() {
   document.body.classList.toggle('read-only', readOnly);
   $('#readOnlyNote').hidden = !readOnly;
   $('#readOnlyNote').textContent = !readOnly ? '' : d.user && d.user.method === 'token'
-    ? 'View only: the API token can’t send agents work or change the servers (set CONTROL_API_TOKEN=1 on the server to allow it).'
-    : 'View only: only the emails in ADMIN_EMAILS can send agents work, approve updates, run container or server actions, or change settings.';
+    ? 'View only: the API token can’t change monitors, send agents work or change the servers (set CONTROL_API_TOKEN=1 on the server to allow it).'
+    : 'View only: only the emails in ADMIN_EMAILS can add or change monitors, send agents work, approve updates, run container or server actions, or change settings.';
   $('#footerInfo').textContent = `Homelab Status v${d.version}`;
   $('#locked').hidden = !d.locked;
   $('#overall').hidden = !!d.locked;
@@ -390,7 +390,7 @@ function render() {
   renderSelf(d);
   renderPeers(d);
   renderMonitors(d);
-  $('#empty [data-action="add"]').hidden = !d.authed;
+  $('#empty [data-action="add"]').hidden = !d.canControl;
   $('#emptySync').hidden = !d.sync;
   if (typeof Dash !== 'undefined') Dash.render(d); // last: it sets the page title when the hosts view is on
 }

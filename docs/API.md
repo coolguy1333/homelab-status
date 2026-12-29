@@ -11,8 +11,8 @@ Admin endpoints accept either:
 - a paired phone or tablet: `Authorization: Bearer <device token>` on the same paths under `/api/app/` (see
   [Paired devices](#paired-devices)).
 
-**admin** endpoints need either. **control** endpoints (they send agents work, approve, act on containers or the
-status servers, or change settings) need a Cloudflare Access user listed in `ADMIN_EMAILS`, or the API token with
+**admin** endpoints need either. **control** endpoints (they add, edit, check or delete monitors, send agents work,
+approve, act on containers or the status servers, or change settings) need a Cloudflare Access user listed in `ADMIN_EMAILS`, or the API token with
 `CONTROL_API_TOKEN=1`. Anyone else signed in gets `403`. `/api/status` includes `canControl` for the current sign-in.
 
 The site has no login or logout endpoints: Cloudflare Access does that (`/cdn-cgi/access/logout`).
@@ -32,10 +32,10 @@ Read endpoints (`/api/status`, `GET /api/monitors/:id`) are public when *Public 
 | GET | `/api/status` | view | Everything the dashboard shows: self uptime, counts, all monitors, peers. |
 | GET | `/api/monitors` | view | All monitors (same objects as in `/api/status`). |
 | GET | `/api/monitors/:id` | view | One monitor with 24 h response-time series, 90 daily buckets and recent events. |
-| POST | `/api/monitors` | admin | Create a monitor. |
-| PUT | `/api/monitors/:id` | admin | Update a monitor (send only the fields to change). |
-| DELETE | `/api/monitors/:id` | admin | Delete a monitor and its history. |
-| POST | `/api/monitors/:id/check` | admin | Run a check now; returns the updated monitor. |
+| POST | `/api/monitors` | control | Create a monitor. |
+| PUT | `/api/monitors/:id` | control | Update a monitor (send only the fields to change). |
+| DELETE | `/api/monitors/:id` | control | Delete a monitor and its history. |
+| POST | `/api/monitors/:id/check` | control | Run a check now; returns the updated monitor. |
 | GET | `/api/settings` | admin | Current settings. |
 | PUT | `/api/settings` | control | Update `title`, `webhooks` (array or newline-separated string), `publicDashboard`, `publicShowTargets`, `webmanagerAlerts`, `agentAccess` (≤ 1000 characters, the "How to reach your agents" sentence for hand-off plans). |
 | POST | `/api/auth/login` | — | Only with `AUTH_MODE=password`: `{"password": "<ADMIN_PASSWORD>"}` sets the `hs_session` cookie (HttpOnly, SameSite=Lax, 30 days). Wrong: `401`; 10 wrong in a minute: `429`. |
@@ -109,7 +109,7 @@ URL=http://localhost:3000
 # health
 curl -s $URL/api/health
 
-# add a ping monitor (monitors only need the token; agent and server actions need CONTROL_API_TOKEN=1)
+# add a ping monitor (changing monitors with the token needs CONTROL_API_TOKEN=1 on the server)
 curl -s -X POST $URL/api/monitors \
   -H "Authorization: Bearer $PW" -H 'Content-Type: application/json' \
   -d '{"name":"Router","type":"ping","target":"192.168.1.1","interval":30}'
