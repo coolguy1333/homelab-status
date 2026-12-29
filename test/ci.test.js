@@ -714,3 +714,29 @@ test('organizations: a token revoked between listings stops that organization af
   assert.ok(v.queue.some(j => j.repo === `${OWNER}/site`));
   assert.ok(!v.queue.some(j => j.repo.startsWith(`${ORG}/`)), 'its old queue entries are not kept (no runners started for them)');
 });
+
+// ------------------------------------------------------------ the Schedule tab: workflow files
+test('a listed workflow whose file is gone (404) is skipped, not the whole repository; a 403 says Contents is needed', async () => {
+  const answers = gh();
+  const b64 = s => Buffer.from(s).toString('base64');
+  answers[`/repos/${OWNER}/site/actions/workflows`] = { total_count: 2, workflows: [
+    { id: 7, name: 'Nightly', path: '.github/workflows/nightly.yml', state: 'active', html_url: `https://github.com/${OWNER}/site/actions/workflows/nightly.yml` },
+    { id: 8, name: 'Screens', path: '.github/workflows/windows-screenshots.yml', state: 'active', html_url: `https://github.com/${OWNER}/site/actions/workflows/windows-screenshots.yml` },
+  ] };
+  answers[`/repos/${OWNER}/site/contents/.github/workflows/nightly.yml`] = { content: b64("on:\n  schedule:\n    - cron: '0 3 * * *'\n"), encoding: 'base64' };
+  // windows-screenshots.yml has no contents answer: the fake answers 404, as GitHub does for a file not on main.
+  answers[`/repos/${OWNER}/site/actions/workflows/7/runs`] = { total_count: 0, workflow_runs: [] };
+  answers[`/repos/${OWNER}/secret-app/actions/workflows`] = { total_count: 1, workflows: [
+    { id: 9, name: 'Weekly', path: '.github/workflows/weekly.yml', state: 'active', html_url: `https://github.com/${OWNER}/secret-app/actions/workflows/weekly.yml` },
+  ] };
+  const override = key => key === `/repos/${OWNER}/secret-app/contents/.github/workflows/weekly.yml`
+    ? new Response(JSON.stringify({ message: 'Resource not accessible by personal access token' }), { status: 403, headers: { 'x-ratelimit-remaining': '4000' } })
+    : null;
+  const { ci } = makeCi({ answers, fake: { override } });
+  await ci.poll();
+  const wf = ci.scheduledWorkflows();
+  assert.deepEqual(wf.map(w => [w.repo, w.path]), [[`${OWNER}/site`, '.github/workflows/nightly.yml']]);
+  const errors = ci.schedulesInfo().errors;
+  assert.equal(errors.find(e => e.repo === `${OWNER}/site`), undefined, 'a missing file is not a repository error');
+  assert.match(errors.find(e => e.repo === `${OWNER}/secret-app`).error, /Contents: Read-only/);
+});
