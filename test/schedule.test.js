@@ -289,3 +289,35 @@ test('tick spacing: labels never overlap and stay inside, at phone and desktop w
   // half-hour zones still land on round local hours
   assert.ok(SC.ticks(start, start + DAY, 1100, 'Asia/Kolkata').ticks.every(t => /:(00|30)$/.test(t.label)));
 });
+
+test('timeline bars: runs too close to tell apart become one band, overlaps stay their own', () => {
+  const every = (ms, len = 0) => Array.from({ length: Math.floor(DAY / ms) }, (_, i) => ({ t: NOW + i * ms, len }));
+  const busy = SC.bars({ runs: every(20e3) }, NOW, NOW + DAY, 1000);
+  assert.equal(busy.length, 1);
+  assert.equal(busy[0].count, 4320);
+  assert.ok(busy[0].left === 0 && busy[0].width > 99 && busy[0].width <= 100.4);
+  const hourly = SC.bars({ runs: every(H) }, NOW, NOW + DAY, 1000);
+  assert.equal(hourly.length, 24);
+  assert.ok(hourly.every(b => b.count === 1));
+  const runs = every(20e3);
+  runs[2000].overlap = true;
+  const marked = SC.bars({ runs }, NOW, NOW + DAY, 1000);
+  assert.deepEqual(marked.map(b => b.overlap), [false, true, false]);
+  assert.equal(marked.reduce((n, b) => n + b.count, 0), 4320);
+  assert.equal(SC.bars({ runs: [], band: { from: NOW, to: NOW + DAY, count: 9 } }, NOW, NOW + DAY, 1000)[0].count, 9);
+  assert.deepEqual(SC.bars({ runs: [] }, NOW, NOW + DAY, 1000), []);
+});
+
+test('bands: a frequent job with very many runs is sent as one band to the end of the range, only when asked', () => {
+  const homelab = [{ id: 'monitor:m1', kind: 'homelab', type: 'monitor', name: 'Check: site', host: 'Homelab Status', everySec: 20, enabled: true, lastRuns: [{ t: NOW - 5e3 }] },
+    { id: 'monitor:m2', kind: 'homelab', type: 'monitor', name: 'Check: slow', host: 'Homelab Status', everySec: 600, enabled: true, lastRuns: [{ t: NOW - 5e3 }] }];
+  const view = extra => buildSchedule({ agents: [], homelab: homelab.map(x => ({ ...x })) }, { now: NOW, from: NOW, to: NOW + 7 * DAY, ...extra }).jobs;
+  const [plain] = view({ frequent: true });
+  assert.ok(plain.runs.length === 3000 && !plain.band);
+  const [fast, slow] = view({ frequent: true, bands: true });
+  assert.equal(fast.runs.length, 0);
+  assert.equal(fast.band.to, NOW + 7 * DAY);
+  assert.equal(fast.band.count, 7 * DAY / 20e3);
+  assert.ok(slow.band || slow.runs.length);
+  assert.ok(view({ bands: true }).every(j => !j.band && !j.runs.length));
+});

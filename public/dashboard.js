@@ -1440,18 +1440,28 @@ const Dash = (() => {
 
   // ------------------------------------------------------------ backup schedules (the server's backupView)
   const bview = () => (st.data && st.data.backups) || { jobs: [], timeline: null, tz: null };
+  // One formatter per zone and format: making one is slow, and the timelines format a time for every bar.
+  const fmtCache = new Map();
   function fmtIn(t, tz, opts) {
-    try { return new Date(t).toLocaleString(undefined, { ...opts, timeZone: tz || undefined }); } catch { return new Date(t).toLocaleString(undefined, opts); }
+    const key = `${tz || ''}|${JSON.stringify(opts)}`;
+    let f = fmtCache.get(key);
+    if (!f) {
+      try { f = new Intl.DateTimeFormat(undefined, { ...opts, timeZone: tz || undefined }); } catch { f = new Intl.DateTimeFormat(undefined, opts); }
+      fmtCache.set(key, f);
+    }
+    return f.format(new Date(t));
   }
-  const fmtRun = (t, tz) => fmtIn(t, tz, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  const fmtHm = (t, tz) => fmtIn(t, tz, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const FMT_RUN = { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+  const FMT_HM = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+  const fmtRun = (t, tz) => fmtIn(t, tz, FMT_RUN);
+  const fmtHm = (t, tz) => fmtIn(t, tz, FMT_HM);
   // The time axis of a timeline. Tick spacing comes from the track's real width (measured by a ResizeObserver, see
   // observeTimelines), so labels never sit on top of each other on a phone. Until it is measured: a guess from the
   // window width.
   const SC = window.ScheduleCore;
+  const tlWidth = key => st.tlw[key] || Math.max(120, Math.min(window.innerWidth, 1400) - (window.innerWidth < 760 ? 170 : 470));
   function tlAxis(key, start, end, tz) {
-    const guess = Math.max(120, Math.min(window.innerWidth, 1400) - (window.innerWidth < 760 ? 170 : 470));
-    const { ticks } = SC.ticks(start, end, st.tlw[key] || guess, tz);
+    const { ticks } = SC.ticks(start, end, tlWidth(key), tz);
     return `<div class="tl-row tl-axis"><span class="tl-label"></span><span class="tl-track" data-tltrack="${esc(key)}">${ticks.map(x => `<span class="tl-tick" style="left:${x.pos.toFixed(2)}%">${esc(x.label)}</span>`).join('')}</span></div>`;
   }
   let tlObserver = null, tlTimer = null;
@@ -1535,7 +1545,7 @@ const Dash = (() => {
     const f = schedFilters();
     const key = `${f.range}|${f.freq ? 1 : 0}`;
     try {
-      st.sched = await api(`api/schedule?range=${encodeURIComponent(f.range)}${f.freq ? '&frequent=1' : ''}`);
+      st.sched = await api(`api/schedule?range=${encodeURIComponent(f.range)}${f.freq ? '&frequent=1&bands=1' : ''}`);
       st.schedKey = key; st.schedAt = Date.now(); st.schedErr = null;
     } catch (err) { st.schedErr = err.message; st.schedAt = Date.now(); }
   }
@@ -1547,19 +1557,18 @@ const Dash = (() => {
 
   function schedTimeline(jobs, view, f) {
     const tz = schedTz(f);
-    const span = view.to - view.from;
-    const pos = t => Math.max(0, Math.min(100, ((t - view.from) / span) * 100));
+    const axis = `schedule-${f.range}`;
+    const width = tlWidth(axis);
     const ids = new Set(jobs.map(j => j.id));
-    const shown = jobs.filter(j => j.runs.length);
+    const shown = jobs.filter(j => j.runs.length || j.band);
     const groupKey = j => (f.group === 'host' ? j.host || j.where || '—' : j.kindLabel);
     const groups = new Map();
     for (const j of shown) { const k = groupKey(j); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(j); }
     const limit = st.schedAll ? Infinity : 80;
     let n = 0;
-    const bar = j => j.runs.map(x => {
-      const w = Math.max(0.3, pos(x.t + (x.len || 0)) - pos(x.t));
-      const title = `${j.name}${j.where ? ` (${j.where})` : ''}: ${fmtRun(x.t, tz)}${x.len ? ` (about ${duration(x.len / 1000)})` : ''}${x.overlap ? '\n⚠ overlaps another heavy job on the same host' : ''}`;
-      return `<span class="tl-run k-${esc(j.kind)}${x.overlap ? ' overlap' : ''}${j.enabled ? '' : ' off'}" style="left:${pos(x.t).toFixed(2)}%;width:${w.toFixed(2)}%" title="${esc(title)}"></span>`;
+    const bar = j => SC.bars(j, view.from, view.to, width).map(x => {
+      const title = `${j.name}${j.where ? ` (${j.where})` : ''}: ${x.count > 1 ? `${x.count.toLocaleString()} runs, ${fmtRun(x.t, tz)} to ${fmtRun(x.end, tz)}` : fmtRun(x.t, tz)}${x.count === 1 && x.len ? ` (about ${duration(x.len / 1000)})` : ''}${x.overlap ? '\n⚠ overlaps another heavy job on the same host' : ''}`;
+      return `<span class="tl-run k-${esc(j.kind)}${x.overlap ? ' overlap' : ''}${j.enabled ? '' : ' off'}" style="left:${x.left.toFixed(2)}%;width:${x.width.toFixed(2)}%" title="${esc(title)}"></span>`;
     }).join('');
     const rows = [];
     for (const [g, list] of groups) {
@@ -1574,7 +1583,7 @@ const Dash = (() => {
     const ovText = o => o.text || `${o.a.name} and ${o.b ? o.b.name : 'another job'} both run on ${o.machine} at ${fmtHm(o.at, tz)} (${fmtIn(o.at, tz, { weekday: 'short', month: 'short', day: 'numeric' })})`;
     const hiddenFreq = !f.freq ? jobs.filter(j => j.frequent).length : 0;
     return `<div class="timeline sched-tl">
-      ${tlAxis(`schedule-${f.range}`, view.from, view.to, tz)}
+      ${tlAxis(axis, view.from, view.to, tz)}
       ${rows.join('') || '<p class="muted">Nothing that matches runs in this range.</p>'}
       ${shown.length > limit ? `<div class="center more-row"><button class="btn small" data-schall>Show all ${shown.length} jobs on the timeline</button></div>` : ''}
       ${ov.length ? `<h4 class="tl-ovh">Heavy jobs at the same time on the same host (${ov.length})</h4><ul class="att-list tl-warn">${[...new Map(ov.map(o => [ovText(o), o])).keys()].slice(0, 30).map(t => `<li class="att warn"><span class="att-ico">▲</span><span>${esc(t)}</span></li>`).join('')}</ul>` : ''}
@@ -1606,6 +1615,9 @@ const Dash = (() => {
     </div>`;
   }
 
+  // Narrow windows show cards instead of the table (same width as in style.css). Only the one in use is built.
+  const schedNarrow = window.matchMedia('(max-width: 1100px)');
+  schedNarrow.addEventListener('change', () => { if (state.data && currentView(state.data) === 'schedule') rerender(); });
   function viewSchedule(d) {
     const f = schedFilters();
     const key = `${f.range}|${f.freq ? 1 : 0}`;
@@ -1640,14 +1652,15 @@ const Dash = (() => {
     const schedCell = j => `${j.scheduleText ? esc(j.scheduleText) : j.schedule ? '<span class="muted">(not read: shown as written)</span>' : '—'}${j.schedule ? `<div><code>${esc(j.schedule)}</code></div>` : ''}`;
     const badges = j => `${j.housekeeping ? ' <span class="badge">housekeeping</span>' : ''}${j.frequent ? ' <span class="badge">frequent</span>' : ''}${j.heavy ? ' <span class="badge heavy">heavy</span>' : ''}`;
     const canCmd = Boolean(view.canSeeCommands);
-    const rows = list.map(j => {
+    const narrow = schedNarrow.matches;
+    const rows = narrow ? '' : list.map(j => {
       const open = st.schedOpen.has(j.id);
       return `<tr class="sch-row${open ? ' open' : ''}${j.enabled ? '' : ' off'}" data-schrow="${esc(j.id)}" tabindex="0">
           <td class="sch-name"><b>${esc(j.name)}</b>${badges(j)}</td><td><span class="kind k-${esc(j.kind)}">${esc(j.kindLabel)}</span></td><td>${esc(j.where || '—')}</td>
           <td class="wrap">${schedCell(j)}</td><td class="sch-time">${nextCell(j)}</td><td class="sch-time">${lastCell(j)}</td><td>${j.enabled ? 'yes' : '<span class="muted">no</span>'}</td>
         </tr>${open ? `<tr class="sch-detail-row"><td colspan="7">${schedDetail(j, tz, canCmd)}</td></tr>` : ''}`;
     }).join('');
-    const cards = list.map(j => {
+    const cards = !narrow ? '' : list.map(j => {
       const open = st.schedOpen.has(j.id);
       return `<div class="card sch-card${open ? ' open' : ''}${j.enabled ? '' : ' off'}" data-schrow="${esc(j.id)}" tabindex="0">
           <div class="sch-card-top"><span class="kind k-${esc(j.kind)}">${esc(j.kindLabel)}</span><b>${esc(j.name)}</b>${badges(j)}</div>
