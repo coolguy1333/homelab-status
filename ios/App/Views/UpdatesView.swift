@@ -44,11 +44,14 @@ struct UpdatesView: View {
                 }
             }
 
-            ForEach(model.agents.filter { !$0.progress.isNull }, id: \.name.text) { a in
+            // An agent can run two at once: its own run (or the backup server's) and a Proxmox host update.
+            let running = model.agents.flatMap { a in [a.progress, a.hostProgress].filter { !$0.isNull }.map { (a, $0) } }
+            ForEach(Array(running.enumerated()), id: \.offset) { _, x in
+                let (a, p) = x
                 Section("Running now on \(a.report.host.node.str ?? a.name.text)") {
-                    Text(a.progress.title.str ?? "Update run").font(.body.weight(.semibold))
-                    if let total = a.progress.total.num, total > 0 { ProgressView(value: min((a.progress.done.num ?? 0) / total, 1)) }
-                    ForEach(Array(a.progress.log.arr.suffix(4).enumerated()), id: \.offset) { _, l in Text(l.m.text).font(.caption.monospaced()).foregroundStyle(.secondary) }
+                    Text(p.title.str ?? "Update run").font(.body.weight(.semibold))
+                    if let total = p.total.num, total > 0 { ProgressView(value: min((p.done.num ?? 0) / total, 1)) }
+                    ForEach(Array(p.log.arr.suffix(4).enumerated()), id: \.offset) { _, l in Text(l.m.text).font(.caption.monospaced()).foregroundStyle(.secondary) }
                 }
             }
 

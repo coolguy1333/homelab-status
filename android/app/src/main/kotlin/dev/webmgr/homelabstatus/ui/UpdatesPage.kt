@@ -77,8 +77,8 @@ fun UpdatesPage(model: AppModel, nav: Nav, twoPane: Boolean) {
                     }
                 }
 
-                model.agents.filter { !it["progress"].isNull }.forEach { a ->
-                    val p = a["progress"]
+                // An agent can run two at once: its own run (or the backup server's) and a Proxmox host update.
+                model.agents.flatMap { a -> listOf("progress", "hostProgress").filter { !a[it].isNull }.map { a to a[it] } }.forEach { (a, p) ->
                     header("Running now on ${hostName(a)}")
                     card {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

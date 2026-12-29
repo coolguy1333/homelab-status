@@ -234,7 +234,7 @@ const Dash = (() => {
       const hostRebootAsk = allWaiting.some(p => p.kind === 'host-reboot');
       const pbsRebootAsk = allWaiting.some(p => p.kind === 'pbs-reboot');
       if (waiting.length) push('warn', `${waiting.length} item${waiting.length > 1 ? 's' : ''} waiting for your approval on ${hostOf(a)}`, 'updates');
-      if (a.progress) push(progStale(a.progress) ? 'warn' : 'info', progStale(a.progress) ? `${a.progress.target === 'pbs' ? `Update of backup server ${pbsNameOf(a)}` : `Update run on ${hostOf(a)}`} has not reported progress for a while` : `Updating on ${a.progress.target === 'pbs' ? pbsNameOf(a) : hostOf(a)}: ${a.progress.kind === 'run' ? `${a.progress.done}/${a.progress.total} containers · ` : ''}${progNow(a.progress)}`, 'updates');
+      for (const p of progsOf(a)) push(progStale(p) ? 'warn' : 'info', progStale(p) ? `${p.target === 'pbs' ? `Update of backup server ${pbsNameOf(a)}` : `${p.kind === 'host' ? 'Host update' : 'Update run'} on ${hostOf(a)}`} has not reported progress for a while` : `Updating on ${p.target === 'pbs' ? pbsNameOf(a) : hostOf(a)}: ${p.kind === 'run' ? `${p.done}/${p.total} containers · ` : ''}${progNow(p)}`, 'updates');
       if ((r.host && r.host.rebootRequired) || hostRebootAsk) push(hostRebootAsk ? 'warn' : 'info', `${hostOf(a)} needs a reboot to finish updates${hostRebootAsk ? ' (waiting for your approval)' : ''}`, 'updates');
       if ((r.pbsHost && r.pbsHost.rebootRequired) || pbsRebootAsk) push(pbsRebootAsk ? 'warn' : 'info', `Backup server ${(r.pbsHost && r.pbsHost.name) || pbsNameOf(a)} needs a reboot to finish updates${pbsRebootAsk ? ' (waiting for your approval)' : ''}`, 'updates');
       for (const s of (r.host && r.host.storage) || []) if (s.total && s.used / s.total >= 0.9) push('warn', `${hostOf(a)} storage ${s.name} is ${Math.round(s.used / s.total * 100)}% full`, 'overview');
@@ -418,8 +418,11 @@ const Dash = (() => {
   }
   const progMode = p => (p.mode === 'security' ? 'security updates only' : p.mode === 'selected' ? 'selected packages' : p.mode === 'full' ? 'all updates' : 'nightly rules');
   const progNow = p => (p.step === 'host' ? (p.target === 'pbs' ? 'checking what is left' : 'checking the host for updates')
-    : p.current && p.target === 'pbs' ? `${(STEP[p.step] || [p.step || 'starting'])[0]}${p.step === 'install' && p.what ? ` ${p.what}` : ''}`
+    : p.current && (p.target === 'pbs' || p.kind === 'host') ? `${(STEP[p.step] || [p.step || 'starting'])[0]}${p.step === 'install' && p.what ? ` ${p.what}` : ''}`
     : p.current ? `${p.current.name}${p.current.vmid ? ` (${p.current.vmid})` : ''} — ${(STEP[p.step] || [p.step || 'starting'])[0]}${p.step === 'install' && p.what ? ` ${p.what}` : p.step === 'review' && p.pkgs ? ` (${p.pkgs} packages)` : ''}` : 'starting…');
+  // Everything an agent is updating right now: its run (containers or the backup server) and, at the same time,
+  // possibly the Proxmox host itself.
+  const progsOf = a => [a.progress, a.hostProgress].filter(Boolean);
   const pbsNameOf = a => (a.report && a.report.pbsHost && a.report.pbsHost.name) || 'the backup server';
   const progStale = p => Date.now() - Math.max(p.u || 0, p.at || 0) > PROGRESS_STALE;
   function progressBar(p, { compact = false } = {}) {
@@ -427,21 +430,21 @@ const Dash = (() => {
     return `<div class="pbar${stale ? ' stale' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><span style="width:${pct.toFixed(1)}%"></span></div>
       ${compact ? `<div class="pb-sub muted">${p.kind === 'run' ? `${p.done}/${p.total} · ` : ''}${esc(progNow(p))}</div>` : ''}`;
   }
-  function progressCard(a) {
-    const p = a.progress;
+  function progressCard({ a, p }) {
+    const key = p.kind === 'host' ? `${a.name}:host` : a.name;
     const stale = progStale(p);
     const pbsName = pbsNameOf(a);
-    const title = p.kind === 'run' ? `Update run on ${hostOf(a)}` : p.target === 'pbs' ? `Updating backup server ${pbsName}` : `Updating ${p.current ? p.current.name : 'a container'} on ${hostOf(a)}`;
+    const title = p.kind === 'run' ? `Update run on ${hostOf(a)}` : p.kind === 'host' ? `Updating Proxmox host ${hostOf(a)}` : p.target === 'pbs' ? `Updating backup server ${pbsName}` : `Updating ${p.current ? p.current.name : 'a container'} on ${hostOf(a)}`;
     const res = (p.results || []).slice().reverse();
     const resCls = r => (/ROLLED BACK|BROKEN|error|failed/i.test(r) ? 'pct-bad' : /held/i.test(r) ? 'pct-warn' : 'pct-good');
-    return `<div class="card pad upd-progress" data-key="prog:${esc(a.name)}">
+    return `<div class="card pad upd-progress" data-key="prog:${esc(key)}">
       <div class="up-head">${stale ? dot('pending') : '<span class="spin"></span>'}<b>${esc(title)}</b><span class="pill">${esc(progMode(p))}</span>
         <span class="muted up-time">started ${esc(ago(p.startedAt))}</span></div>
       ${progressBar(p)}
       <div class="up-sub"><span>${p.kind === 'run' ? `<b>${p.done}</b> of <b>${p.total}</b> containers done` : `<b>${Math.round(progPct(p))}%</b>`}</span>
         <span class="up-now">${stale ? `<span class="pct-warn">No progress reported for ${esc(ago(Math.max(p.u || 0, p.at || 0)).replace(' ago', ''))} — the run may have stopped</span>` : `Now: ${esc(progNow(p))}`}</span></div>
-      ${(p.log || []).length ? `<div class="up-log-head muted">Live log</div>${logBox(p.log, `prog:${a.name}`, { proc: false })}` : ''}
-      ${res.length ? details(`progres:${a.name}`, `Finished so far (${res.length})`, `<ul class="plain up-res">${res.map(r => `<li><span class="${resCls(r.r)}">●</span> ${esc(r.r)}</li>`).join('')}</ul>`) : ''}
+      ${(p.log || []).length ? `<div class="up-log-head muted">Live log</div>${logBox(p.log, `prog:${key}`, { proc: false })}` : ''}
+      ${res.length ? details(`progres:${key}`, `Finished so far (${res.length})`, `<ul class="plain up-res">${res.map(r => `<li><span class="${resCls(r.r)}">●</span> ${esc(r.r)}</li>`).join('')}</ul>`) : ''}
     </div>`;
   }
   const ageCls = ms => (ms == null ? 'pct-bad' : ms < 26 * HOUR ? 'pct-good' : ms < 72 * HOUR ? 'pct-warn' : 'pct-bad');
@@ -572,7 +575,7 @@ const Dash = (() => {
   const pbsCardFor = (a, p) => Boolean(a.report && a.report.pbsHost && a.report.pbsHost.name
     && (a.report.pbsHost.ip === p.server || a.report.pbsHost.name === p.storage || a.report.pbsHost.name === p.server));
   // A backup server update shows on the backup server's card; on the managing host's card only if no card matches.
-  const progOnHostCard = a => a.progress && (a.progress.target !== 'pbs' || !pbsServers().some(p => pbsCardFor(a, p)));
+  const progsOnHostCard = a => progsOf(a).filter(g => g.target !== 'pbs' || !pbsServers().some(p => pbsCardFor(a, p)));
   function pbsCard(p) {
     const d = p.details;
     const verPct = p.count ? Math.round((p.verifiedOk / p.count) * 100) : null;
@@ -646,7 +649,7 @@ const Dash = (() => {
         <div class="kv"><span>Memory</span>${meter(h.memory && h.memory.used, h.memory && h.memory.total)}</div>
         ${storage}
       </div>
-      ${progOnHostCard(a) ? `<a class="host-prog" href="#updates"><div class="hp-k"><span class="spin"></span>${a.progress.kind === 'run' ? 'Update run' : a.progress.target === 'pbs' ? `Updating ${esc(pbsNameOf(a))}` : 'Updating'} · ${Math.round(progPct(a.progress))}%</div>${progressBar(a.progress, { compact: true })}</a>` : ''}
+      ${progsOnHostCard(a).map(p => `<a class="host-prog" href="#updates"><div class="hp-k"><span class="spin"></span>${p.kind === 'run' ? 'Update run' : p.kind === 'host' ? 'Updating the host' : p.target === 'pbs' ? `Updating ${esc(pbsNameOf(a))}` : 'Updating'} · ${Math.round(progPct(p))}%</div>${progressBar(p, { compact: true })}</a>`).join('')}
       <div class="chips">${chips}</div>
       <div class="meta">
         <span>PVE <b>${esc((h.pveVersion || '?').split('/')[0])}</b></span>
@@ -1356,7 +1359,7 @@ const Dash = (() => {
           ${u.security ? `<button class="btn small" data-act="update-security" data-agent="${esc(c.agent)}" data-vmid="${c.vmid}" data-name="${esc(c.name)}" title="Snapshot, install only the security updates, health-check, roll back if broken">Security only</button>` : ''}
           ${u.count !== 0 ? `<button class="btn small primary" data-act="update" data-agent="${esc(c.agent)}" data-vmid="${c.vmid}" data-name="${esc(c.name)}" title="Snapshot, install everything, health-check, roll back if broken">Update all</button>` : ''}` : ''}</td></tr>`;
     }).join('');
-    const running = agents().filter(a => a.progress);
+    const running = agents().flatMap(a => progsOf(a).map(p => ({ a, p })));
     const lease = st.data && st.data.updateLease;
     const leaseHost = lease ? (agents().find(a => a.name === lease.holder) || null) : null;
     const leaseLine = lease ? `<p class="hint">🔒 <b>${esc(leaseHost ? hostOf(leaseHost) : lease.holder)}</b> has the update turn${lease.what ? ` (${esc(lease.what)})` : ''} since ${esc(ago(lease.since))}. The other host waits, so both halves of an HA pair are never down together.</p>` : '';
@@ -2216,7 +2219,7 @@ const Dash = (() => {
     const runs = [];
     for (const a of sel) for (const r of (a.runs || [])) runs.push({ a, r });
     runs.sort((x, y) => (y.r.t || 0) - (x.r.t || 0));
-    const running = sel.filter(a => a.progress);
+    const running = sel.flatMap(a => progsOf(a).map(p => ({ a, p })));
     return `${pageHead('Logs', 'What the agents are doing: every update run step by step (including apt output), one-click actions, answers, auto-fixes and errors.')}
       <div class="toolbar">
         <div class="seg" data-logf="agent">${[['', 'All hosts'], ...ag.map(a => [a.name, hostOf(a)])].map(([v, l]) => `<button class="${f.agent === v ? 'on' : ''}" data-val="${esc(v)}">${esc(l)}</button>`).join('')}</div>
@@ -2224,7 +2227,7 @@ const Dash = (() => {
         <input type="search" class="search" data-logq placeholder="Search the log…" aria-label="Search the log" value="${esc(f.q)}">
       </div>
       ${old.length ? `<p class="hint">${esc(old.map(a => `${hostOf(a)} (agent ${a.report.agentVersion || '?'})`).join(', '))}: logs need agent 1.9 — re-run install.sh on that connector.</p>` : ''}
-      ${running.map(a => `<div class="card pad"><div class="att-head"><h3><span class="spin"></span> Live: ${esc(a.progress.title || `update on ${hostOf(a)}`)}</h3><a href="#updates">Progress →</a></div>${logBox(a.progress.log || [], `live:${a.name}`, { proc: false })}</div>`).join('')}
+      ${running.map(({ a, p }) => `<div class="card pad"><div class="att-head"><h3><span class="spin"></span> Live: ${esc(p.title || `update on ${hostOf(a)}`)}</h3><a href="#updates">Progress →</a></div>${logBox(p.log || [], `live:${a.name}${p.kind === 'host' ? ':host' : ''}`, { proc: false })}</div>`).join('')}
       <h3 class="sec-title">Update runs</h3>
       <div class="card table-card"><div class="table-wrap"><table class="ctable ct-runs">
         <thead><tr><th>Started</th><th>Host</th><th>What</th><th>Result</th><th>Done</th><th>Took</th><th></th></tr></thead>
@@ -2367,7 +2370,7 @@ const Dash = (() => {
   window.addEventListener('hashchange', () => { rerender(); window.scrollTo(0, 0); });
 
   // While an agent is working on something, refresh every 3 s so answers and progress show up quickly.
-  const anyBusy = () => agents().some(a => (a.progress && !progStale(a.progress)) || (a.tasks || []).some(isBusy));
+  const anyBusy = () => agents().some(a => progsOf(a).some(p => !progStale(p)) || (a.tasks || []).some(isBusy));
   setInterval(async () => {
     const d = typeof state !== 'undefined' && state.data;
     if (!enabled(d) || document.hidden || document.querySelector('dialog[open]') || st.loading || !anyBusy()) return;
