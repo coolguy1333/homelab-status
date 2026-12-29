@@ -75,6 +75,25 @@
     return { step, ticks: out };
   }
 
+  // The bars of one timeline row at widthPx. Runs too close together to tell apart become one band, so a job that
+  // runs every 20 seconds is a single bar instead of thousands (a page full of those froze the browser for seconds).
+  // Overlapping runs (marked by the server) are never merged with normal ones. job.band (from the server, for jobs
+  // with too many runs to send) is one band too. [{ t, end, len, count, overlap, left, width }], left/width in %.
+  const MIN_BAR_PX = 3, MIN_GAP_PX = 2;
+  function bars(job, from, to, widthPx) {
+    const w = Math.max(60, Number(widthPx) || 0);
+    const px = t => Math.max(0, Math.min(w, ((t - from) / (to - from)) * w));
+    const out = [];
+    const add = (t, end, len, count, overlap) => {
+      const a = px(t), b = Math.max(a + MIN_BAR_PX, px(end));
+      const last = out[out.length - 1];
+      if (last && last.overlap === overlap && a - last.b < MIN_GAP_PX) { last.b = Math.max(last.b, b); last.end = Math.max(last.end, end); last.count += count; } else out.push({ t, end, len, count, overlap, a, b });
+    };
+    if (job.band) add(job.band.from, job.band.to, 0, job.band.count, false);
+    for (const x of job.runs || []) add(x.t, x.t + (x.len || 0), x.len || 0, 1, Boolean(x.overlap));
+    return out.map(({ a, b, ...x }) => ({ ...x, left: (a / w) * 100, width: ((b - a) / w) * 100 }));
+  }
+
   // ------------------------------------------------------------ table: sorting and filtering
   const SORTS = ['next', 'name', 'kind', 'where', 'schedule', 'last', 'enabled'];
   const firstNext = j => (j.nextRuns && j.nextRuns.length ? j.nextRuns[0] : null);
@@ -161,5 +180,5 @@
     return `#schedule${s ? `?${s}` : ''}`;
   }
 
-  return { tickStep, ticks, sortJobs, filterJobs, hostOptions, parseParams, buildHash, STEPS, SORTS, RANGES, LABEL_PX };
+  return { tickStep, ticks, bars, sortJobs, filterJobs, hostOptions, parseParams, buildHash, STEPS, SORTS, RANGES, LABEL_PX };
 });

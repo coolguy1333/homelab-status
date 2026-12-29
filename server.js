@@ -613,11 +613,11 @@ function homelabJobs() {
 
 // The Schedule tab / list_schedule view. Every call also notes the runs it sees (rows whose source reports only
 // the newest run build up their last 10 that way); a timer does that every 10 minutes too.
-function scheduleView({ from, to, frequent } = {}) {
+function scheduleView({ from, to, frequent, bands } = {}) {
   const agents = infra.agentStates();
   const runLists = Object.fromEntries(agents.map(a => [a.name, infra.runList(a.name)]));
   const view = buildSchedule({ agents, scans: infra.scheduleScans(), runLists, ci: ci.scheduledWorkflows(), homelab: homelabJobs(), history: infra.scheduleHistory },
-    { from, to, frequent, now: Date.now() });
+    { from, to, frequent, bands, now: Date.now() });
   if (noteHistory(infra.scheduleHistory, view)) infra.scheduleHistoryDirty = true;
   view.ci = ci.schedulesInfo();
   view.webmanager = webmanager.enabled ? { note: "WebManager's status feed doesn't list its scheduled jobs (certificate renewals, backups, source checks); when it runs in an LXC container on a host with agent 1.26+, that container's own timers and cron are listed under Container." } : null;
@@ -1075,7 +1075,7 @@ async function handleApi(req, res, url) {
 
   // The Schedule tab: every timed job (signed-in only, whatever PUBLIC_DASHBOARD says: it lists hosts, containers
   // and the commands jobs run). ?range=6h|24h|7d (default 24h) or ?from=&to= (ISO 8601, at most 8 days), &frequent=1
-  // to include the runs of jobs that run more often than every 15 minutes.
+  // to include the runs of jobs that run more often than every 15 minutes (&bands=1: very many runs as one band).
   if (p === '/api/schedule' && method === 'GET') {
     if (needAuth()) return;
     const now = Date.now();
@@ -1087,7 +1087,7 @@ async function handleApi(req, res, url) {
     let to = q.get('to') ? time(q.get('to')) : from + (spans[q.get('range')] || spans['24h']);
     if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return send(res, 400, { error: 'from/to must be ISO 8601 times or ms since 1970, to after from (and from no more than a day ago)' });
     to = Math.min(to, from + 8 * 864e5);
-    const view = scheduleView({ from, to, frequent: q.get('frequent') === '1' });
+    const view = scheduleView({ from, to, frequent: q.get('frequent') === '1', bands: q.get('bands') === '1' });
     // Commands can hold more than a schedule (paths, hosts, users): only for people who may control things.
     if (!canControl) for (const j of view.jobs) { j.command = null; j.user = null; }
     view.canSeeCommands = canControl;
