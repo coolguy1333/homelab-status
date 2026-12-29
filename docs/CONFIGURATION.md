@@ -23,8 +23,8 @@ Set them in your shell, in Docker/Compose, in `/etc/uptime-monitor.env` (systemd
 | `CF_ACCESS_AUD` | | The Access application's *Application Audience (AUD) Tag* (several, comma-separated). Without both variables nobody is signed in. |
 | `ADMIN_EMAILS` | | **Needed to control anything.** Comma-separated emails (`@example.com` = a whole domain). Only these Access users can send agents work, approve updates, run container and server actions, and change settings (see [Viewing and controlling](#viewing-and-controlling)). When set, it is also a second check on top of the Access policy: other emails are not signed in at all. Empty = whoever Access lets in can view, and nobody can control. |
 | `AUTH_MODE` | `access` | `access`: sign-in is Cloudflare Access (above). `password`: for setups without Cloudflare Access, the dashboard shows a sign-in form for `ADMIN_PASSWORD`; that session (an HttpOnly cookie, 30 days) can view and control. See [BRING_YOUR_OWN.md](BRING_YOUR_OWN.md#sign-in-without-cloudflare-access). |
-| `ADMIN_PASSWORD` | *(generated)* | API token for scripts (`Authorization: Bearer ...`). It can view and manage monitors, but is read-only for agents, servers and settings unless `CONTROL_API_TOKEN=1`. When unset, the one in `DATA_DIR/admin-password.txt` is used; that file is created with a random token on first start. |
-| `CONTROL_API_TOKEN` | `false` | `1` lets the `ADMIN_PASSWORD` token control too (agent work, approvals, container and server actions, settings), for scripts. The startup log warns while it is on. |
+| `ADMIN_PASSWORD` | *(generated)* | API token for scripts (`Authorization: Bearer ...`). It can view everything, but is read-only (monitors, agents, servers and settings) unless `CONTROL_API_TOKEN=1`. When unset, the one in `DATA_DIR/admin-password.txt` is used; that file is created with a random token on first start. |
+| `CONTROL_API_TOKEN` | `false` | `1` lets the `ADMIN_PASSWORD` token control too (monitors, agent work, approvals, container and server actions, settings), for scripts. The startup log warns while it is on. |
 | `PUBLIC_URL` | | Public base URL (e.g. `https://status.example.com`). Required for the [Claude connector](#claude-connector-mcp) (OAuth issuer, `/mcp` address). |
 | `MCP_ENABLED` | `true` | The Claude connector (`/mcp`, `/oauth/*`, `/.well-known/oauth-*`). `false` turns all of it off. |
 | `MCP_REDIRECT_ALLOWLIST` | Claude's callbacks | Comma-separated OAuth redirect URIs clients may register. Default: `https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback`. |
@@ -64,6 +64,7 @@ more, because agent work runs as root on the Proxmox hosts:
 - approving or denying updates and reboots, the nightly update policy,
 - container and host actions (start, shut down, reboot, snapshot, back up, update, run the nightly update),
 - checking for and installing versions on the status servers (Servers page),
+- adding, editing, pausing, checking and deleting monitors,
 - saving settings, sending a test notification, revoking a connected Claude client, importing monitors.
 
 Only a Cloudflare Access user whose email is in `ADMIN_EMAILS` can control. With `ADMIN_EMAILS` empty nobody can,

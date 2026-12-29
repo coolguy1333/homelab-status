@@ -763,7 +763,7 @@ async function handleApi(req, res, url) {
   const user = deviceUser || (p === '/api/peer-status' || p.startsWith('/api/agent/') ? null : auth.user(req, clientIp(req)));
   const authed = Boolean(user);
   const needAuth = () => { if (!authed) { send(res, 401, { error: 'Login required' }); return true; } return false; };
-  // Anything that changes more than the monitors: agent work (runs as root on the Proxmox hosts), approvals,
+  // Anything that changes something: monitors, agent work (runs as root on the Proxmox hosts), approvals,
   // container and server actions, settings. Signed in is not enough (see Auth.canControl).
   const canControl = auth.canControl(user);
   const needControl = () => {
@@ -918,13 +918,15 @@ async function handleApi(req, res, url) {
   }
 
   // ---- monitors
+  // Viewing needs a sign-in (or a public dashboard); adding, editing, pausing, checking and deleting monitors
+  // needs control rights (ADMIN_EMAILS, or the API token only with CONTROL_API_TOKEN=1).
   if (p === '/api/monitors') {
     if (method === 'GET') {
       if (!canView) return send(res, 401, { error: 'Login required' });
       return send(res, 200, store.monitors.map(m => monitorSummary(m, authed)));
     }
     if (method === 'POST') {
-      if (needAuth() || needJson()) return;
+      if (needControl() || needJson()) return;
       const body = await readBody(req);
       const { monitor, errors } = validateMonitor(body, newMonitor({}));
       if (errors.length) return send(res, 400, { error: errors.join('. ') });
@@ -945,7 +947,7 @@ async function handleApi(req, res, url) {
 
     if (match[2]) {
       if (method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
-      if (needAuth() || needJson()) return;
+      if (needControl() || needJson()) return;
       await scheduler.run(id);
       return send(res, 200, monitorSummary(store.monitors.find(x => x.id === id) || m, true));
     }
@@ -961,7 +963,7 @@ async function handleApi(req, res, url) {
       });
     }
     if (method === 'PUT') {
-      if (needAuth() || needJson()) return;
+      if (needControl() || needJson()) return;
       const body = await readBody(req);
       // Look the monitor up again: while the body was arriving, a peer sync or another request may
       // have changed, moved or deleted it, and the position found earlier could now be a different one.
@@ -983,7 +985,7 @@ async function handleApi(req, res, url) {
       return send(res, 200, monitorSummary(monitor, true));
     }
     if (method === 'DELETE') {
-      if (needAuth()) return;
+      if (needControl()) return;
       if (m.autoHost) {
         store.settings.autoDismissed = [...new Set([...(store.settings.autoDismissed || []), m.autoHost])].slice(-500);
         // Dismissed by hand now: WebManager serving it again must not un-dismiss it.
