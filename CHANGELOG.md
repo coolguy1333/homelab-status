@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.40.3](https://github.com/coolguy1333/homelab-status/compare/v2.40.2...v2.40.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* require control rights to change monitors ([bf68ebf](https://github.com/coolguy1333/homelab-status/commit/bf68ebf787d318eb3b0040497ecab9afdbecc43c))
+* require control rights to change monitors ([48fb88d](https://github.com/coolguy1333/homelab-status/commit/48fb88d9438a57b4e02cea86a0edfa5a75fd0024))
+
 ## [2.40.2](https://github.com/coolguy1333/homelab-status/compare/v2.40.1...v2.40.2) (2026-12-29)
 
 
